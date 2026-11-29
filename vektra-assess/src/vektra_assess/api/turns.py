@@ -912,13 +912,6 @@ async def post_turn(
         # message refused as pending never uses the student's messages-per-minute budget
         if row.pending_reply_since is not None:
             raise fail(reply_pending())
-        # REQ-083 messages per minute per session: counted only for requests that passed the
-        # gate (a stale or foreign token cannot use up the student's rate), before any model call
-        allowed, _headers = limiter_of(request, "turns").check(
-            str(sid), settings_of(request).messages_per_min
-        )
-        if not allowed:
-            raise fail(rate_limited(60, "message_rate"))
         material = await load_material(
             conn, sid, row.epoch, handoff_private_of(request), dek_cache_of(request)
         )
@@ -937,6 +930,15 @@ async def post_turn(
             if rated is not None:
                 raise fail(already_rated(str(rated.rating)))
             contested = contested_excerpt(material.text_of(target))
+        # REQ-083 messages per minute per session: counted only for requests that passed the
+        # gate (a stale or foreign token cannot use up the student's rate) and every refusal
+        # above (review fix 4: a refused message, a bad or rated ``contests_turn`` included,
+        # never uses the budget), before any model call
+        allowed, _headers = limiter_of(request, "turns").check(
+            str(sid), settings_of(request).messages_per_min
+        )
+        if not allowed:
+            raise fail(rate_limited(60, "message_rate"))
         links = await contest_links(conn, sid)
         turn_no = await append_turn(
             conn,

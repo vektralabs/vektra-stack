@@ -237,3 +237,61 @@ async def test_a_reason_must_contest_an_assistant_reply_not_yet_rated(
         assert r.status_code == 400 and err(r)["details"]["reason"] == "message_empty"
         # nothing was appended and only the thumbs up was recorded
         assert (await state_of(pg, s.session_id))[:2] == (1, 1)
+
+
+async def test_a_refused_thumbs_down_never_uses_the_message_rate(pg, worker) -> None:  # type: ignore[no-untyped-def]
+    # review fix 4 extended to FEAT-034: a reason refused for its ``contests_turn`` is no
+    # message, so it must not use up the student's messages-per-minute budget
+    from support.preflight import FakeStreamRunner
+
+    from integration.test_session_limits import wait_idle
+
+    runner = FakeStreamRunner()
+    async with world(
+        pg, default_settings(VEKTRA_ASSESS_MESSAGES_PER_MIN=1), assess_runner=runner
+    ) as w:
+        s = await seed_session(w, worker, "ACTIVE")
+        base = f"/api/v1/assess/sessions/{s.session_id}"
+        auth = bearer(s.session_token)
+        assert (
+            await w.client.post(f"{base}/turns/2/flag", json=UP, headers=auth)
+        ).status_code == 201
+        for target, status, reason in (
+            (99, 400, "not_a_bot_turn"),
+            (2, 409, "already_rated"),
+        ):
+            r = await w.client.post(
+                f"{base}/turns",
+                json={"text": "motivo", "contests_turn": target},
+                headers=auth,
+            )
+            assert r.status_code == status and err(r)["details"]["reason"] == reason
+        # the one message of the minute still goes through
+        r = await w.client.post(f"{base}/turns", json={"text": "uno"}, headers=auth)
+        assert r.status_code == 202, r.text
+        student_turn = r.json()["turn_no"]
+        await wait_idle(w)
+        assert len(runner.turns) == 1
+        # the student's own turn is no reply to contest, whatever the rate says
+        r = await w.client.post(
+            f"{base}/turns",
+            json={"text": "motivo", "contests_turn": student_turn},
+            headers=auth,
+        )
+        assert r.status_code == 400 and err(r)["details"]["reason"] == "not_a_bot_turn"
+        assert (await state_of(pg, s.session_id))[0] == 1  # only the thumbs up
+
+
+async def test_a_thumbs_down_after_closed_is_rejected(pg, worker) -> None:  # type: ignore[no-untyped-def]
+    from support.preflight import FakeStreamRunner
+
+    async with world(pg, assess_runner=FakeStreamRunner()) as w:
+        s = await seed_session(w, worker, "ACTIVE")
+        base = f"/api/v1/assess/sessions/{s.session_id}"
+        auth = bearer(s.session_token)
+        await w.client.post(f"{base}/finish", headers=auth)
+        r = await w.client.post(
+            f"{base}/turns", json={"text": "motivo", "contests_turn": 1}, headers=auth
+        )
+        assert r.status_code == 409 and err(r)["code"] == "ERR-ASSESS-009", r.text
+        assert (await state_of(pg, s.session_id))[0] == 0

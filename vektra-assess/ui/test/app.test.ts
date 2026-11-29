@@ -70,7 +70,7 @@ function dialogPolyfill() {
 }
 
 describe("FEAT-034 thumbs up / thumbs down", () => {
-  function rig(status = 201) {
+  function rig(status = 201, refuse?: (url: string) => Response | undefined) {
     const calls: string[] = [];
     const root = document.createElement("main");
     document.body.replaceChildren(root);
@@ -83,6 +83,8 @@ describe("FEAT-034 thumbs up / thumbs down", () => {
       root,
       (async (url: string, init: RequestInit) => {
         calls.push(`${init.method ?? "GET"} ${url} ${init.body ?? ""}`.trim());
+        const refused = refuse?.(url);
+        if (refused) return refused;
         if (url.endsWith("/turns")) return Response.json({ turn_no: 3 }, { status: 202 });
         return new Response("{}", { status });
       }) as unknown as typeof fetch,
@@ -160,6 +162,48 @@ describe("FEAT-034 thumbs up / thumbs down", () => {
     expect(reason.querySelector(".contest-ref")!.textContent).toBe(
       "Contestazione della risposta:Benvenuto",
     );
+  });
+
+  const rated = (rating: string) =>
+    Response.json(
+      { error: { code: "ERR-ASSESS-011", details: { reason: "already_rated", rating } } },
+      { status: 409 },
+    );
+
+  it("a thumbs up on a reply rated meanwhile shows its rating, no thumbs to retry", async () => {
+    const { a } = rig(201, (url) => (url.endsWith("/flag") ? rated("down") : undefined));
+    (a.chat.list.querySelector("button.rate-up") as HTMLButtonElement).click();
+    a.rateDialog.yes.click();
+    await new Promise((r) => setTimeout(r, 0));
+    const bot = a.chat.list.querySelector('article[data-turn="1"]')!;
+    expect(bot.querySelectorAll("button.rate-up, button.rate-down").length).toBe(0);
+    expect(bot.querySelector(".flag-marker")!.textContent).toBe("contestata");
+    expect(bot.querySelector(".flag-error")!.textContent).toBe("Hai già valutato questa risposta.");
+  });
+
+  it("a reason for a reply rated meanwhile: the box closes, the text stays, no thumbs", async () => {
+    const { a } = rig(201, (url) => (url.endsWith("/turns") ? rated("up") : undefined));
+    (a.chat.list.querySelector("button.rate-down") as HTMLButtonElement).click();
+    a.chat.composer.value = "Il massimo era 5";
+    a.chat.send.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.chat.contestBox.hidden).toBe(true);
+    expect(a.chat.composer.value).toBe("Il massimo era 5");
+    const bot = a.chat.list.querySelector('article[data-turn="1"]')!;
+    expect(bot.querySelectorAll("button.rate-up, button.rate-down").length).toBe(0);
+    expect(bot.querySelector(".flag-marker")!.textContent).toBe("indicata come utile");
+  });
+
+  it("a thumbs up closes a reason box open on the same reply", async () => {
+    const { a, calls } = rig();
+    (a.chat.list.querySelector("button.rate-down") as HTMLButtonElement).click();
+    expect(a.chat.contestBox.hidden).toBe(false);
+    (a.chat.list.querySelector("button.rate-up") as HTMLButtonElement).click();
+    a.rateDialog.yes.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(['POST /api/sessions/S/turns/1/flag {"rating":"up"}']);
+    expect(a.chat.contestBox.hidden).toBe(true);
+    expect(a.chat.contesting).toBeNull();
   });
 
   it("Annulla contestazione closes the box and gives the focus back", () => {

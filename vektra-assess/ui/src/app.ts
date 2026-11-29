@@ -64,16 +64,22 @@ async function errorCode(r: Response): Promise<string | null> {
   }
 }
 
-type Envelope = { details?: { reason?: string } };
+type Details = { reason?: string; rating?: string };
+type Envelope = { details?: Details };
 
-/** The ``details.reason`` of an error envelope, or null. */
-async function errorReason(r: Response): Promise<string | null> {
+/** The ``details`` of an error envelope, or an empty object. */
+async function errorDetails(r: Response): Promise<Details> {
   try {
     const body = (await r.json()) as { error?: Envelope; detail?: { error?: Envelope } };
-    return (body.error ?? body.detail?.error)?.details?.reason ?? null;
+    return (body.error ?? body.detail?.error)?.details ?? {};
   } catch {
-    return null;
+    return {};
   }
+}
+
+/** The rating a 409 ``already_rated`` reports (the one the reply has), or null if unknown. */
+function ratingOf(d: Details): "up" | "down" | null {
+  return d.rating === "up" || d.rating === "down" ? d.rating : null;
 }
 
 export class App {
@@ -557,9 +563,13 @@ export class App {
       }
       return this.syncComposer();
     }
-    if (r.status === 409 && contest && (await errorReason(r)) === "already_rated") {
-      // the reply was rated meanwhile (another tab): the text stays, the box closes
+    const details = r.status === 409 && contest ? await errorDetails(r) : {};
+    if (contest && details.reason === "already_rated") {
+      // the reply was rated meanwhile (another tab): the text stays, the box closes and the
+      // reply shows the rating it has, so its thumbs are not offered again
       this.chat.endContest();
+      const rating = ratingOf(details);
+      if (rating) this.chat.markRated(contest.turn_no, rating, false);
       return this.sendFailed(M.alreadyRated);
     }
     if (r.status === 409) return this.chat.setEnabled(false, M.replyPending);
@@ -615,6 +625,9 @@ export class App {
     const button = article.querySelector("button.rate-up") as HTMLButtonElement | null;
     if (!button || !(await this.rateDialog.ask(button))) return;
     if (this.state.name !== "active" && this.state.name !== "outage") return;
+    // a thumbs up drops a reason box open on the same reply: its reason would contest a reply
+    // the student has just called useful
+    if (this.chat.contesting?.turn.turn_no === turn.turn_no) this.chat.endContest();
     article.querySelector(".flag-error")?.remove();
     let r: Response | null = null;
     try {
@@ -630,10 +643,14 @@ export class App {
       r = null;
     }
     if (!r || !r.ok) {
-      const rated = r?.status === 409 && (await errorReason(r)) === "already_rated";
-      // the control stays: the student may try again; the text is announced once
-      const text = rated ? M.alreadyRated : M.rateFailed;
-      button.parentElement?.append(h("p", { class: "flag-error", role: "status", text }));
+      const details = r?.status === 409 ? await errorDetails(r) : {};
+      const rating = details.reason === "already_rated" ? ratingOf(details) : null;
+      const actions = button.parentElement;
+      // rated meanwhile (another tab): the reply shows the rating it has, no thumbs to retry;
+      // otherwise the control stays and the student may try again. The text is announced once
+      if (rating) this.chat.markRated(turn.turn_no, rating, false);
+      const text = details.reason === "already_rated" ? M.alreadyRated : M.rateFailed;
+      actions?.append(h("p", { class: "flag-error", role: "status", text }));
       return;
     }
     this.chat.markRated(turn.turn_no, "up");

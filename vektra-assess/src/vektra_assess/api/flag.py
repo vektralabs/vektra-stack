@@ -53,15 +53,17 @@ async def flag_turn(
     request: Request,
     claims: SessionClaims = Depends(verify_assess_token_session),
 ) -> JSONResponse:
-    body = await parse_body(request, FlagRequest)
-    if body.rating != RATING_UP:
-        # a thumbs down carries its reason: POST .../turns with ``contests_turn``
-        raise fail(bad_request("reason_required"))
     created = False
     async with session_tx(request, claims, sid, route="flag_turn", allowed=LIVE) as (
         conn,
         row,
     ):
+        # the body is read once the gate passed: a foreign or stale token gets the gate's
+        # answer (404 / 401), whatever it sent
+        body = await parse_body(request, FlagRequest)
+        if body.rating != RATING_UP:
+            # a thumbs down carries its reason: POST .../turns with ``contests_turn``
+            raise fail(bad_request("reason_required"))
         # counted only once the gate passed (review fix 3): a foreign or stale token on this
         # sid never uses up the owner's limit
         allowed, _headers = limiter_of(request, "flag").check(

@@ -112,8 +112,10 @@ async def test_a_foreign_token_does_not_use_up_the_victims_limit(
         victim = await seed_session(w, worker, "ACTIVE", assignment="rubric_vis")
         other = await seed_session(w, worker, "ACTIVE", assignment="simple")
         url = f"/api/v1/assess/sessions/{victim.session_id}/{route}"
+        # FEAT-034: the flag route takes a thumbs up body; the retry route none
+        body = {"rating": "up"} if route.endswith("/flag") else None
         for _ in range(3):
-            r = await w.client.post(url, headers=bearer(other.session_token))
+            r = await w.client.post(url, json=body, headers=bearer(other.session_token))
             assert r.status_code == 404, r.text
-        r = await w.client.post(url, headers=bearer(victim.session_token))
+        r = await w.client.post(url, json=body, headers=bearer(victim.session_token))
         assert r.status_code in (201, 202), r.text

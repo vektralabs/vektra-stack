@@ -127,7 +127,7 @@ Removals that leave no inline text in the chat (citations, lexicon removals, rep
 
 **UI** (this repo, `vektra-assess/ui`): two buttons per assistant reply, "👍 Utile" (accessible name "Risposta utile") and "👎 Contesta" ("Contesta questa risposta"); the emoji is `aria-hidden`. Thumbs up asks once in the in-page dialog ("Segnare questa risposta come utile?", Annulla / Conferma), like the old flag. Thumbs down opens a box over the composer that quotes the reply ("Contesti questa risposta dell'assistente:", subtitle "Motiva o aggiungi le tue motivazioni", "Annulla contestazione"); the composer becomes `aria-required` and is described by the quote; an empty send says "Scrivi il motivo della contestazione.". The reason in the conversation shows "Contestazione della risposta:" with the quote. Markers: "indicata come utile", "contestata".
 
-**Note**: `prompt_version` moves (templates). Revision a0009 needs `alembic upgrade` before the new API runs.
+**Note**: `prompt_version` moves (templates). Revision a0009 needs `alembic upgrade` before the new API runs. A discussion tab left open across the deploy still runs the old bundle: its "Segnala" now gets `400 body_not_object` until the page is reloaded (the plugin never calls the flag route itself). A reason refused for its `contests_turn` (`not_a_bot_turn`, `already_rated`) does not use the message rate. On a `409 already_rated` the UI shows the reply's existing rating (from `details.rating`) in place of its thumbs.
 
 **Acceptance criteria**:
 - [x] Thumbs down without a reason is impossible (UI and API)

@@ -237,6 +237,32 @@ def test_a_zero_padded_pasted_criterion_is_indexed_by_its_number() -> None:
     assert "criterio 2" in _pasted_maxima("Criterio 02 - Memoria (10 punti)")
 
 
+def test_a_pasted_rubric_without_criterion_headings_indexes_nothing() -> None:
+    """Found by the provider's canary matrix: a pasted rubric with no "Criterio N" heading
+    made the heading walk raise (zip strict on [] and [None]) and failed the student's turn."""
+    from vektra_assess.llm.postcheck.values import _pasted_maxima
+
+    assert (
+        _pasted_maxima("Chiarezza dell'esposizione, uso dei concetti del corso.") == {}
+    )
+
+
+def test_a_turn_with_a_heading_free_pasted_rubric_goes_through_the_gate() -> None:
+    from test_context_rendering_variants import _assign
+
+    from vektra_assess.llm import shipped as shipped_strings
+    from vektra_assess.llm.postcheck.gate import SentenceGate
+
+    s = _assign(pasted_rubric="Chiarezza e uso dei concetti del corso.", criteria=())
+    flags = s.header.flags.model_copy(update={"rubric_source": "pasted"})
+    s = s.model_copy(update={"header": s.header.model_copy(update={"flags": flags})})
+    gate = SentenceGate(
+        assemble_context(s, _frozen(s)), shipped_strings.get("it"), "BR009"
+    )
+    (unit,) = gate.feed("Rileggi la parte sulla memoria di lavoro.")
+    assert not unit.marked
+
+
 # --- rubric sub-scores taken from the context (F1 2026-11-19) ---------------------------------------
 
 _SUB_RUBRIC = (

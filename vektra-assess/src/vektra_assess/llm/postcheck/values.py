@@ -206,7 +206,10 @@ def _pasted_maxima(text: str) -> dict[str, ItemValues]:
     # each criterion's text runs from its heading to the next one
     heads = list(_CRITERION_HEAD.finditer(text))
     parts: dict[str, set[Decimal]] = {}
-    for h, nxt in zip(heads, [*heads[1:], None], strict=True):
+    # no heading at all (a rubric pasted as plain prose): nothing to split, and the walk below
+    # must not run (heads [] against [None])
+    nexts = [*heads[1:], None] if heads else []
+    for h, nxt in zip(heads, nexts, strict=True):
         end = nxt.start() if nxt is not None else len(text)
         key = f"criterio {int(h.group(1))}"
         parts.setdefault(key, set()).update(_written_points(text[h.end() : end]))

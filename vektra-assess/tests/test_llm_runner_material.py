@@ -395,3 +395,40 @@ async def test_a_ratio_in_a_module_title_is_not_read_as_a_grade() -> None:
     r, _llm, _audit, _t = _runner(Reader(read), FilteringStore(CHUNKS), reply)
     result = await r.run(_bundle(), _turn())
     assert "[Materiale: Scala 30/30]" in result.text
+
+
+async def test_until_stop_keeps_a_cancellation_that_lands_while_the_search_unwinds() -> (
+    None
+):
+    """PR #231 review: stop wins, the search is slow to unwind, and the caller is cancelled
+    meanwhile. The cancellation must reach the caller, not pass for a stop (None)."""
+    import asyncio
+
+    from vektra_assess.llm.runner import _until_stop
+
+    unwinding = asyncio.Event()
+
+    async def slow_to_unwind() -> str:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            unwinding.set()
+            await asyncio.sleep(0.2)  # cleanup that takes a while
+            raise
+        return "never"
+
+    stop = asyncio.Event()
+    outcome: list[str] = []
+
+    async def caller() -> None:
+        got = await _until_stop(slow_to_unwind(), stop)
+        outcome.append(f"returned {got!r}")
+
+    task = asyncio.ensure_future(caller())
+    await asyncio.sleep(0)
+    stop.set()
+    await asyncio.wait_for(unwinding.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert outcome == []

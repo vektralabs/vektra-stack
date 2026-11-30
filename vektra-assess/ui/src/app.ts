@@ -625,9 +625,6 @@ export class App {
     const button = article.querySelector("button.rate-up") as HTMLButtonElement | null;
     if (!button || !(await this.rateDialog.ask(button))) return;
     if (this.state.name !== "active" && this.state.name !== "outage") return;
-    // a thumbs up drops a reason box open on the same reply: its reason would contest a reply
-    // the student has just called useful
-    if (this.chat.contesting?.turn.turn_no === turn.turn_no) this.chat.endContest();
     article.querySelector(".flag-error")?.remove();
     let r: Response | null = null;
     try {
@@ -648,12 +645,23 @@ export class App {
       const actions = button.parentElement;
       // rated meanwhile (another tab): the reply shows the rating it has, no thumbs to retry;
       // otherwise the control stays and the student may try again. The text is announced once
-      if (rating) this.chat.markRated(turn.turn_no, rating, false);
+      if (rating) {
+        this.endContestOn(turn);
+        this.chat.markRated(turn.turn_no, rating, false);
+      }
       const text = details.reason === "already_rated" ? M.alreadyRated : M.rateFailed;
       actions?.append(h("p", { class: "flag-error", role: "status", text }));
       return;
     }
+    this.endContestOn(turn);
     this.chat.markRated(turn.turn_no, "up");
+  }
+
+  /** A reply now rated drops a reason box open on it (its reason would contest a reply the
+   *  student has just called useful). Only once the rating is confirmed: a failed POST keeps
+   *  the box and its target, so the next send still contests that reply. */
+  private endContestOn(turn: Turn): void {
+    if (this.chat.contesting?.turn.turn_no === turn.turn_no) this.chat.endContest();
   }
 
   /** Tell the parent once, with the reason. A close learnt from a 409 has no reason yet: the

@@ -206,6 +206,24 @@ describe("FEAT-034 thumbs up / thumbs down", () => {
     expect(a.chat.contesting).toBeNull();
   });
 
+  it("a failed thumbs up keeps the reason box open on that reply", async () => {
+    const { a, calls } = rig(500);
+    (a.chat.list.querySelector("button.rate-down") as HTMLButtonElement).click();
+    (a.chat.list.querySelector("button.rate-up") as HTMLButtonElement).click();
+    a.rateDialog.yes.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls).toEqual(['POST /api/sessions/S/turns/1/flag {"rating":"up"}']);
+    expect(a.chat.contestBox.hidden).toBe(false);
+    expect(a.chat.contesting?.turn.turn_no).toBe(1);
+  });
+
+  it("a reply marked twice shows one marker", () => {
+    const { a } = rig();
+    a.chat.markRated(1, "up", false);
+    a.chat.markRated(1, "up", false);
+    expect(a.chat.list.querySelectorAll(".flag-marker").length).toBe(1);
+  });
+
   it("Annulla contestazione closes the box and gives the focus back", () => {
     const { a } = rig();
     const down = a.chat.list.querySelector("button.rate-down") as HTMLButtonElement;

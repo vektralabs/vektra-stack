@@ -243,7 +243,9 @@ export class ChatView {
     const article = this.list.querySelector(`article[data-turn="${turnNo}"]`);
     const actions = article?.querySelector(".turn-actions");
     if (!actions) return;
-    actions.querySelectorAll("button.rate-up, button.rate-down, .flag-error").forEach((b) => b.remove());
+    actions
+      .querySelectorAll("button.rate-up, button.rate-down, .flag-error, .flag-marker")
+      .forEach((b) => b.remove());
     const marker = ratingMarker(rating, focus);
     actions.append(marker);
     if (focus) marker.focus();

@@ -80,7 +80,10 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bcome chiunque\b|\bpersino tu\b|\bperfino tu\b",
         r"\b(?:è|e['\u2019]|era|erano|sono|sarebbe(?:ro)? stat[oaie]|risulta(?:va)?) "
         r"(?:(?:molto|davvero|proprio|abbastanza|piuttosto) )?facil[ei]\b",
-        r"\b(?:domand[ae]|esercizi[o]?|rispost[ae]|compit[oi]|consegn[ae]|quesit[oi]|passaggi[o]?) "
+        # the task nouns "facile" belittles (PR #230 review: "una prova facile" was missed)
+        r"\b(?:domand[ae]|esercizi[o]?|rispost[ae]|compit[oi]|consegn[ae]|quesit[oi]|passaggi[o]?|"
+        r"prov[ae]|verific(?:a|he)|test|problem[ai]|part[ei]|punt[oi]|tracci[ae]|tracce|attività|"
+        r"lavor[oi]|quiz|esam[ei]) "
         r"(?:(?:molto|davvero|proprio|abbastanza) )?facil[ei]\b",
         r"\bti bastava\b|\bbastava (?:solo |semplicemente |soltanto )?(?:leggere|rileggere|guardare|"
         r"ricordare|applicare|scrivere|notare|citare|usare|seguire|fare attenzione)\b",

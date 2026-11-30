@@ -109,3 +109,44 @@ def test_the_refusals_carry_the_standard_envelope_and_a_retry_hint() -> None:
     assert (busy.code, http_status_for(busy)) == ("ERR-ASSESS-031", 503)
     assert busy.details == {"reason": "reveal_unavailable", "retry_after_s": 2}
     assert busy.retry_after == 2
+
+
+async def test_a_stalled_database_ends_the_reveal_in_the_retryable_refusal() -> None:
+    """PR #230 review: the whole request is bounded, not only the poll loop. A connection
+    acquire that never returns ends in ERR-ASSESS-031 shortly after the configured timeout."""
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from typing import Any
+
+    from fastapi import HTTPException
+
+    from vektra_assess.api.config_reveal import reveal_config_field
+    from vektra_assess.teacher.schemas import ConfigReveal
+
+    class _Stalled:
+        def begin(self) -> Any:
+            class _Ctx:
+                async def __aenter__(self) -> Any:
+                    await asyncio.Event().wait()
+
+                async def __aexit__(self, *exc: Any) -> None:
+                    return None
+
+            return _Ctx()
+
+    request: Any = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(assess_engine=_Stalled()))
+    )
+    body = ConfigReveal.model_validate(
+        {"actor_userid": 2, "courseid": 3, "activity_type": "quiz", "field": "solution"}
+    )
+    settings = SimpleNamespace(config_reveal_timeout_s=0.05, teacher_gate_max_age_s=60)
+    with pytest.raises(HTTPException) as exc:
+        await asyncio.wait_for(
+            reveal_config_field(
+                request, object(), 5, body, "solution", settings=settings
+            ),
+            2,
+        )
+    assert "ERR-ASSESS-031" in json.dumps(exc.value.detail)

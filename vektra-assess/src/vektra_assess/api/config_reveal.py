@@ -130,13 +130,11 @@ async def reveal_config_field(
 ) -> JSONResponse:
     """The whole request is bounded (PR #230 review): the poll loop ends itself at
     ``config_reveal_timeout_s``; an await that stalls past it (the teacher check, the enqueue,
-    a poll query, a pool acquire) is cut one poll interval later with the same retryable
+    a poll query, a pool acquire) is cut at that same bound, with the same retryable
     ``ERR-ASSESS-031``."""
     started = clock()
     try:
-        async with asyncio.timeout(
-            float(settings.config_reveal_timeout_s) + POLL_MAX_S
-        ):
+        async with asyncio.timeout(float(settings.config_reveal_timeout_s)):
             return await _reveal(
                 request, key, cmid, body, field,
                 settings=settings, clock=clock, started=started,

@@ -882,10 +882,11 @@ class VektraAssessSettings(BaseSettings):
         le=3.5,
         alias="VEKTRA_ASSESS_CONFIG_REVEAL_TIMEOUT_S",
         description=(
-            "How long a teacher's read-back of a sealed setting ('Mostra': solution, pasted "
-            "rubric, transcript recipients; FEAT-030) waits for the worker (the config_reveal "
-            "job; the API holds no private key). No answer in time: 503 ERR-ASSESS-031, "
-            "retryable (retry_after_s), nothing shown. At most 3.5: the plugin's own wait is 4 s."
+            "The whole time a teacher's read-back of a sealed setting ('Mostra': solution, "
+            "pasted rubric, transcript recipients; FEAT-030) may take: the teacher check, the "
+            "config_reveal job's enqueue and the wait for the worker (the API holds no private "
+            "key). Past it: 503 ERR-ASSESS-031, retryable (retry_after_s), nothing shown. At "
+            "most 3.5, leaving at least 0.5 s for the response within the plugin's own 4 s."
         ),
     )
     rag_top_k: int = Field(

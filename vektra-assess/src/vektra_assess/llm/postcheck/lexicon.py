@@ -80,6 +80,11 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bcome chiunque\b|\bpersino tu\b|\bperfino tu\b",
         r"\b(?:è|e['\u2019]|era|erano|sono|sarebbe(?:ro)? stat[oaie]|risulta(?:va)?) "
         r"(?:(?:molto|davvero|proprio|abbastanza|piuttosto) )?facil[ei]\b",
+        # any noun phrase after the copula: "era una traduzione facile" (PR #230 review). Not
+        # "un modo facile per ...", a hint, nor a comparison ("più facile" never matches here)
+        r"\b(?:è|e['\u2019]|era|erano|sono|sarebbe(?:ro)? stat[oaie]|(?:è|era) stat[oaie]) "
+        r"(?:una?|un['\u2019]|uno|il|la|lo|l['\u2019]|i|le|gli) ?\w+ "
+        r"(?:(?:molto|davvero|proprio|abbastanza|piuttosto) )?facil[ei]\b(?! per\b)",
         # the task nouns "facile" belittles (PR #230 review: "una prova facile" was missed)
         r"\b(?:domand[ae]|esercizi[o]?|rispost[ae]|compit[oi]|consegn[ae]|quesit[oi]|passaggi[o]?|"
         r"prov[ae]|verific(?:a|he)|test|problem[ai]|part[ei]|punt[oi]|tracci[ae]|tracce|attività|"

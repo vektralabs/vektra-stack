@@ -89,7 +89,7 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\b(?:domand[ae]|esercizi[o]?|rispost[ae]|compit[oi]|consegn[ae]|quesit[oi]|passaggi[o]?|"
         r"prov[ae]|verific(?:a|he)|test|problem[ai]|part[ei]|punt[oi]|tracci[ae]|tracce|attività|"
         r"lavor[oi]|quiz|esam[ei]) "
-        r"(?:(?:molto|davvero|proprio|abbastanza) )?facil[ei]\b",
+        r"(?:(?:molto|davvero|proprio|abbastanza) )?facil[ei]\b(?! per\b)",
         r"\bti bastava\b|\bbastava (?:solo |semplicemente |soltanto )?(?:leggere|rileggere|guardare|"
         r"ricordare|applicare|scrivere|notare|citare|usare|seguire|fare attenzione)\b",
         r"\b(?:trivial|obviously|anyone could|even you)\b",

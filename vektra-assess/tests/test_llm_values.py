@@ -326,6 +326,7 @@ def test_a_sub_score_written_in_the_pasted_rubric_is_accepted(sentence: str) -> 
         "Il [Criterio 2] vale in tutto 4 punti.",
         "[Criterio 2]: 4 punti rappresentano il tuo punteggio.",
         "[Criterio 2]: 10 punti rappresentano il tuo punteggio.",  # the maximum is not a score
+        "4 punti nel [Criterio 2] rappresentano il tuo punteggio.",  # its label after it
     ],
 )
 def test_a_rubric_number_never_becomes_an_obtained_or_invented_score(

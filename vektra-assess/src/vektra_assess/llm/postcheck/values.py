@@ -317,7 +317,12 @@ def check(
         """Where the clause of the value at ``at`` ends: the next ``;`` or dash, or the next
         cited label (the wording after it is about that label), or the sentence end."""
         ends = [i for i in (sentence.find(c, at) for c in ";\u2014") if i != -1]
-        ends += [p for p, _k in cites if p > at]
+        after = [p for p, _k in cites if p > at]
+        if after and not any(p < at for p, _k in cites):
+            # no label before the value: the first one after it is the value's own label
+            # ("4 punti nel [Criterio 2] ..."), not the start of another item (PR #230 review)
+            after = after[1:]
+        ends += after
         return min(ends, default=len(sentence))
 
     def earned(at: int) -> bool:

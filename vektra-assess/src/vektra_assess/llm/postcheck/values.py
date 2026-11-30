@@ -66,7 +66,11 @@ _IS_LEVEL = re.compile(rf"^(?:{_LEVEL_KEY})$", re.IGNORECASE)
 # the words before a value that present it as the maximum of the item
 _MAX_CONTEXT = re.compile(
     r"\b(?:vale(?:va)?|massim[oa]|max(?:imum)?|su(?: un totale di)?|out\s+of|worth|possible|"
-    r"totale)(?:\s+(?:di|è|e'|of|is))?\s*:?\s*$",
+    r"totale)"
+    # a worth statement with a modifier is still one ("vale complessivamente", PR #230 review)
+    r"(?:\s+(?:complessivamente|in\s+tutto|in\s+totale|al\s+massimo|fino\s+a|overall|"
+    r"in\s+total|up\s+to))?"
+    r"(?:\s+(?:di|è|e'|of|is))?\s*:?\s*$",
     re.IGNORECASE,
 )
 # a ratio is a grade only in a sentence that talks about grades
@@ -309,10 +313,18 @@ def check(
     def _clause(at: int) -> int:
         return max((sentence.rfind(c, 0, at) for c in ";\u2014"), default=-1) + 1
 
+    def _clause_end(at: int) -> int:
+        """Where the clause of the value at ``at`` ends: the next ``;`` or dash, or the next
+        cited label (the wording after it is about that label), or the sentence end."""
+        ends = [i for i in (sentence.find(c, at) for c in ";\u2014") if i != -1]
+        ends += [p for p, _k in cites if p > at]
+        return min(ends, default=len(sentence))
+
     def earned(at: int) -> bool:
         """The clause that attributes the value at ``at`` presents it as obtained: checked whole,
-        earned wording before the citation included ("Hai ottenuto nel [Criterio 2] 10 punti")."""
-        return bool(_EARNED_CONTEXT.search(sentence, _clause(at), at))
+        earned wording before the citation included ("Hai ottenuto nel [Criterio 2] 10 punti")
+        and after the value ("[Criterio 2]: 4 punti assegnati a te", PR #230 review)."""
+        return bool(_EARNED_CONTEXT.search(sentence, _clause(at), _clause_end(at)))
 
     def as_context_point(key: str, at: int) -> bool:
         """Plain point wording in a clause that neither presents it as obtained nor talks about

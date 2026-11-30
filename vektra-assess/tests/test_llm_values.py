@@ -296,6 +296,8 @@ def _sub_index(solution: str | None = None):  # type: ignore[no-untyped-def]
         "Avresti dovuto spiegare l'apprendimento latente (3 punti): cioè l'apprendimento senza "
         "rinforzo.",
         "Il [Criterio 3] vale 10 punti.",
+        "Il [Criterio 2] vale complessivamente 10 punti.",
+        "[Criterio 2]: effetto aumenta/diminuisce (4 punti), poi gli esempi.",
     ],
 )
 def test_a_sub_score_written_in_the_pasted_rubric_is_accepted(sentence: str) -> None:
@@ -316,6 +318,10 @@ def test_a_sub_score_written_in_the_pasted_rubric_is_accepted(sentence: str) -> 
         "Il tuo punteggio è 4.",  # a score word, not a rubric point
         "Il punteggio del [Criterio 2] è di 4 punti.",
         "Il voto è 3.",
+        # PR #230 review: earned wording after the value, a modified worth statement
+        "[Criterio 2]: 4 punti assegnati a te.",
+        "Il [Criterio 2] vale complessivamente 4 punti.",
+        "Il [Criterio 2] vale in tutto 4 punti.",
     ],
 )
 def test_a_rubric_number_never_becomes_an_obtained_or_invented_score(

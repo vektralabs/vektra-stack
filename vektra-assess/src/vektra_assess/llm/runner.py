@@ -1208,6 +1208,11 @@ async def _until_stop[T](aw: Awaitable[T], stop: asyncio.Event | None) -> T | No
     if task.done():
         return task.result()
     await _cancel(task)
+    current = asyncio.current_task()
+    if current is not None and current.cancelling():
+        # the caller was cancelled while the search unwound: _cancel absorbed that, so it is
+        # raised here instead of passing for a stop (PR #231 review)
+        raise asyncio.CancelledError
     return None
 
 

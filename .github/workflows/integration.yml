@@ -438,10 +438,40 @@ jobs:
               if "vektra-assess.tests" in (c.get("classname") or "")
               and not any(name in (c.get("classname") or "") for name in LIVE)
           ]
-          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          # the Qdrant cells of the NFR-015 canary need the real qdrant-client, which the
+          # whole-suite session replaces with a test mock: the next step runs them alone
+          def qdrant_canary(c):
+              return "test_nfr015_rag_canary" in (c.get("classname") or "") and (
+                  c.get("name") or ""
+              ).endswith("[qdrant]")
+
+          skipped = [
+              c.get("name")
+              for c in cases
+              if c.find("skipped") is not None and not qdrant_canary(c)
+          ]
           print(f"assess integration: {len(cases)} collected, {len(skipped)} skipped")
           if len(cases) < 50 or skipped:
               sys.exit(f"assess integration suite did not fully run: skipped={skipped}")
+          PY
+
+      # NFR-015 on the Qdrant store: the canary file alone, with the client pinned to the
+      # lock's version (an optional extra, not in the dev sync). A skip here is a failure.
+      - name: NFR-015 canary on Qdrant
+        run: |
+          uv run --frozen --with qdrant-client==1.17.0 pytest \
+            vektra-assess/tests/integration/test_nfr015_rag_canary.py -m integration -k qdrant \
+            -v --tb=short -rs --junitxml=test-results/nfr015-qdrant.xml
+          uv run python - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("test-results/nfr015-qdrant.xml").getroot()
+          cases = list(root.iter("testcase"))
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          print(f"NFR-015 qdrant: {len(cases)} collected, {len(skipped)} skipped")
+          if len(cases) < 4 or skipped:
+              sys.exit(f"NFR-015 Qdrant cells did not run: skipped={skipped}")
           PY
 
       - name: Upload test results

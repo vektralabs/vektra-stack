@@ -367,8 +367,9 @@ what can be empty: the write-only fields below, `cap_minutes` and `available_unt
 `enabled`, `show_solution`, `rag_enabled` or `rubric_source` is the field error `null_not_allowed`
 (never a silent `false`).
 `enabled` (bool), `cap_minutes` (5-120), `rubric_source` (`none`/`pasted`, plus `lms` for an
-assignment), `show_solution` (bool, default off), `rag_enabled` (only `false` is accepted: `true`
-is the field error `rag_unavailable` with `reason: operator_flag_off`), `available_until`
+assignment), `show_solution` (bool, default off), `rag_enabled` (bool, default off: course-material
+retrieval in the discussion, FEAT-028), `rag_attested` (bool: the teacher ticked the RAG
+attestation of REQ-077; read only together with `rag_enabled: true`), `available_until`
 (ISO 8601 with a time zone, or `null` for no limit; strictly after the opening floor below:
 `not_after_opening` with `opening_at`, or `opening_unknown` when no opening can exist).
 Write-only fields (OQ-034): `solution` and `pasted_rubric` (text, at most 20,000 code points after
@@ -382,17 +383,40 @@ Enable (`enabled: true`) is refused, as field errors, for: a quiz without a clos
 assignment without a cut-off (BR-007), team submission, marking-guide grading (EX-023), the
 Moodle-rubric source without a rubric, no recipients, no cap, privacy settings unset (REQ-089:
 always, until plan assess-privacy-retention lands) and a setup check that is not green.
+RAG ON (`rag_enabled: true`) is refused, as field errors on `rag_enabled`, with:
+`rag_unavailable` + `reason: operator_flag_off` when `VEKTRA_ASSESS_RAG_ENABLED` is off (the only
+error then: the field is locked); `rag_attestation_required` when a body that switches RAG from
+OFF to ON does not carry `rag_attested: true`. Sending `rag_enabled: true` while RAG is already
+ON is idempotent: no attestation is needed, nothing is re-checked except the operator flag, and
+the attestation on record is kept. The RAG fields may travel in a PUT of their own (the plugin
+sends them after the PUT with the other fields, with the `expected_version` that one returned):
+a body with only the required fields plus `rag_enabled` (and `rag_attested`) is valid, and a
+refused one changes nothing;
+`rag_unavailable` + `reason: eligibility_unreadable` when the course's module eligibility was
+not read as READABLE by the worker within the last `VEKTRA_ASSESS_TEACHER_GATE_MAX_AGE_S` (only a
+refresh queued by such a refusal reads it: an ordinary `teacher_gate` refresh does not, and keeps
+the last read with its time). The last one is an LMS-fact refusal: a refresh
+is queued and, when it is the only kind of error, `retry_after_s` is set. The attestation is
+recorded (`rag_attested_at`, and the actor) when RAG turns ON, kept while it stays ON and cleared
+when RAG turns OFF; both `rag_enabled` and the attestation are audited old/new
+(`assess_teacher_config_changed`, `reason_code` `rag_enabled` / `rag_attested`). Turning RAG ON
+applies to sessions not yet started: a running session never gains course material. Turning it
+OFF (the teacher's withdrawal) also reaches running sessions: their next turn reads the
+eligibility live and gets no material.
 
 `details.fields` items: `{"field", "code"}` plus the rule's bounds: `range` (`"5-120"`,
 `"0-20000"`, `"1-20000"`, `"1-3"`), `allowed_domains`, `index` (the recipient's position, never
 the address), `reason`, `opening_at`. Codes: `out_of_range`, `too_long`, `empty`, `required`,
-`invalid_address`, `domain_not_allowed`, `too_many`, `null_not_allowed`, `rag_unavailable`, `not_for_activity_type`,
+`invalid_address`, `domain_not_allowed`, `too_many`, `null_not_allowed`, `rag_unavailable`, `rag_attestation_required`, `not_for_activity_type`,
 `timezone_required`, `out_of_range` (also on `available_until`), `opening_unknown`, `not_after_opening`, `lms_rubric_missing`, and on
 `enabled`: `quiz_without_close_date`, `assignment_without_cutoff`, `team_submission`,
 `marking_guide`, `lms_facts_unreadable`, `privacy_unset`, `setup_check_red`.
 
 View (GET and PUT): `cmid`, `activity_type`, `version`, `configured`, `enabled`, `cap_minutes`,
-`rubric_source`, `show_solution`, `rag_enabled` (always `false`), `available_until`,
+`rubric_source`, `show_solution`, `rag_enabled`, `rag_attested_at` (ISO 8601, or `null` when RAG
+is off), `rag_available` (bool: whether RAG may be switched ON, from the operator flag only, never
+from the per-turn eligibility) with `rag_unavailable_reason` (`operator_flag_off` or `null`),
+`available_until`,
 `solution_state` / `pasted_rubric_state` / `transcript_recipients_state` (`impostata` or
 `non impostata`), `transcript_recipients_count`, `opening` (below), `warnings`
 (`available_until_not_after_opening`, `review_options_hide_content`), `active_sessions`
@@ -425,9 +449,11 @@ end date with that same floor. `unreadable` and `fallback_required` were added a
 other `source` as "no opening date".
 
 A change does not reach a session that has already started
-(it copied its duration, cap and snapshot at Start), with one exception: the transcript
+(it copied its duration, cap and snapshot at Start), with two exceptions: the transcript
 recipients are re-read at send time, so a changed `transcript_recipients` applies to transcripts
-not yet delivered, including those of sessions started earlier (REQ-082 as amended).
+not yet delivered, including those of sessions started earlier (REQ-082 as amended); and a
+teacher's RAG withdrawal (RAG turned OFF) stops the course material from the next turn of a
+running session, whose eligibility is read live (FEAT-028).
 
 **Teacher operations** (plan assess-teacher-ops 11b; REQ-076, REQ-078, REQ-081, REQ-087,
 REQ-091, REQ-092). Same credential and refusals as the configuration, but the acting user must be
@@ -921,6 +947,8 @@ Rules, all enforced with `ERR-INGEST-005` (HTTP 422):
 - 4 KB maximum
 
 **Reserved key — `hidden_from_students`** (boolean, default `false`): the document's content stays fully retrievable and is used to answer questions, but its **source is never returned**. Chunks marked this way are absent from the `sources` array of `POST /api/v1/query` and `POST /api/v1/learn/query`, and from the `sources` SSE event when streaming; with citations enabled they are handed to the model marked as non-citable so no `[n]` marker can point at them. This is for material that may be consulted but not attributed or redistributed — licensed textbook chapters, for instance.
+
+**Keys read by the assessment discussion (FEAT-028)**: `cmid` (JSON integer, the course module id of the document) and `lms_site` (string, the LMS site the course lives on). A discussion turn retrieves a chunk only when its `cmid` is among the modules eligible for that turn AND its `lms_site` equals the turn's site: a chunk without either never reaches a discussion. `lms_site` is the site's LMS root URL (for Moodle, `$CFG->wwwroot`; for assess, the site's registered `base_url`) normalised as `scheme://host[:port][/path]`: scheme and host lowercased, the default port (80 for http, 443 for https) dropped and a non-default port kept, the path kept as it is without a trailing `/`, no query or fragment, any userinfo (`user:pw@`) removed; a scheme other than http/https makes the value invalid (the site gets no course material). The one implementation is `vektra_shared.site_key.lms_site_key`; the ingest pipeline must apply the same rule to its LMS root URL (for Moodle, the `MOODLE_URL` it reads from, i.e. `$CFG->wwwroot`). Examples: `HTTPS://Moodle.Example.org:443/lms/` -> `https://moodle.example.org/lms`; `http://h:8052` -> `http://h:8052`; `http://user:pw@H:80/x/` -> `http://h/x`; `ftp://h` -> invalid; `https://Moodle.Example.IT/` -> `https://moodle.example.it`; `https://moodle.example.it:443/moodle/` -> `https://moodle.example.it/moodle`; `http://localhost:8080/moodle` -> `http://localhost:8080/moodle`.
 
 It must be a JSON boolean. The string `"true"` is rejected rather than coerced: `"false"` is truthy in Python, and a parser that guessed would hide every source in the namespace on a quoting mistake.
 

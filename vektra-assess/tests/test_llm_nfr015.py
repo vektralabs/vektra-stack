@@ -1,9 +1,12 @@
 """Structural NFR-015 evidence for the discussion runner (plan assess-llm-runner, task D).
 
-RAG is OFF in v1 and the runner ships no retrieval branch at all: an AST scan of
-``vektra_assess.llm`` finds no name, attribute, import or string that reaches a vector store or the
-``post_retrieval`` safeguard hook; a bundle frozen with course material is refused before anything
-is rendered; and a run never calls ``post_retrieval`` (the recording safeguard raises if it does).
+FEAT-028: exactly ONE module of ``vektra_assess.llm`` may reach a vector store, the retrieval
+function ``llm/retrieval.py`` (exclusion before ranking, its own tests and the canary suite). An
+AST scan of every OTHER module finds no name, attribute, import or string that reaches a vector
+store; ``post_retrieval`` (the safeguard hook of the platform's RAG, FEAT-026) stays forbidden
+everywhere, the retrieval module included. A bundle frozen with course material on a runner that
+cannot honour it is refused before anything is rendered; and a run never calls
+``post_retrieval`` (the recording safeguard raises if it does).
 """
 
 from __future__ import annotations
@@ -23,6 +26,9 @@ from vektra_testkit.recorders import RecordingLLMProvider
 
 PKG = Path(__file__).resolve().parents[1] / "src" / "vektra_assess" / "llm"
 FORBIDDEN = ("VectorStoreProvider", "vector_store", "post_retrieval")
+#: the one module allowed to hold the vector store, and what it may still never reference
+RETRIEVAL = "retrieval.py"
+RETRIEVAL_FORBIDDEN = ("post_retrieval", "raw_filters", "hidden_from_students")
 
 
 def _references(tree: ast.AST) -> list[str]:
@@ -42,18 +48,36 @@ def _references(tree: ast.AST) -> list[str]:
     return out
 
 
-def _hits(source: str) -> list[str]:
+def _hits(source: str, forbidden: tuple[str, ...] = FORBIDDEN) -> list[str]:
     refs = _references(ast.parse(source))
-    return sorted({f for f in FORBIDDEN for r in refs if f in r})
+    return sorted({f for f in forbidden for r in refs if f in r})
 
 
-def test_the_llm_package_never_references_retrieval() -> None:
+def test_only_the_retrieval_module_references_a_vector_store() -> None:
     files = sorted(PKG.rglob("*.py"))
     assert len(files) >= 10  # the scan really covers the package
     found = {
-        str(p.relative_to(PKG)): _hits(p.read_text(encoding="utf-8")) for p in files
+        str(p.relative_to(PKG)): _hits(p.read_text(encoding="utf-8"))
+        for p in files
+        if str(p.relative_to(PKG)) != RETRIEVAL
     }
     assert {k: v for k, v in found.items() if v} == {}
+
+
+def test_the_retrieval_module_uses_the_filter_and_nothing_else() -> None:
+    """It reaches the store (the exception is real, not a stale allowlist entry), never through
+    ``raw_filters`` or the FEAT-026 visibility key, and never calls ``post_retrieval``."""
+    source = (PKG / RETRIEVAL).read_text(encoding="utf-8")
+    assert "VectorStoreProvider" in _hits(source)
+    assert _hits(source, RETRIEVAL_FORBIDDEN) == []
+    # it searches and never writes: Soluzione and pasted rubric are never indexed
+    calls = {
+        n.func.attr
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    assert "search" in calls
+    assert not calls & {"store", "delete", "delete_index_version", "embed_documents"}
 
 
 @pytest.mark.parametrize(
@@ -69,7 +93,7 @@ def test_canary_the_scan_catches_a_planted_reference(planted: str) -> None:
     assert _hits(planted)
 
 
-async def test_a_course_material_bundle_is_refused_before_any_call() -> None:
+async def test_a_course_material_bundle_without_rag_is_refused_at_start_only() -> None:
     s = make()
     s = s.model_copy(
         update={
@@ -91,8 +115,11 @@ async def test_a_course_material_bundle_is_refused_before_any_call() -> None:
         audit=RecordingAuditSink(),
     )
     bundle = assemble_context(s, _frozen(s))
-    with pytest.raises(RagNotAvailableError):
-        await r.run(bundle, StudentTurn("ciao", 0))
+    # a Start (Part B) is refused before any call
     with pytest.raises(RagNotAvailableError):
         await r.run_part_b(bundle)
     assert llm.calls == [] and guard.log == [] and guard.post_retrieval_calls == 0
+    # a turn of a live session goes on WITHOUT material (review 6): no retrieval of any kind
+    await r.run(bundle, StudentTurn("ciao", 0))
+    assert b"<<<MATERIALE" not in b"".join(llm.all_request_bytes)
+    assert guard.post_retrieval_calls == 0

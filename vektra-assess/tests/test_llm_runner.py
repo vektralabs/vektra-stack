@@ -57,7 +57,7 @@ def test_refuses_to_start_without_a_model() -> None:
         )
 
 
-def test_a_bundle_frozen_with_course_material_is_refused() -> None:
+def _material_bundle():  # type: ignore[no-untyped-def]
     s = make()
     s = s.model_copy(
         update={
@@ -68,15 +68,29 @@ def test_a_bundle_frozen_with_course_material_is_refused() -> None:
             )
         }
     )
-    bundle = assemble_context(s, _frozen(s))
+    return assemble_context(s, _frozen(s))
+
+
+def test_a_start_of_a_course_material_bundle_is_refused_without_the_flag() -> None:
+    bundle = _material_bundle()
     assert bundle.course_material is True
-    with pytest.raises(RagNotAvailableError):
-        DiscussionTurnRunner._admit(bundle)
+    with pytest.raises(RagNotAvailableError, match="operator flag"):
+        runner()._admit(bundle, part_b=True)
+    # a TURN is never refused for it (review 6): it goes on without material, audited
+    runner()._admit(bundle)
+
+
+def test_with_the_flag_part_b_needs_no_retriever() -> None:
+    """FEAT-028: Part B retrieves nothing; it needs the flag only."""
+    bundle = _material_bundle()
+    r = runner(VEKTRA_ASSESS_RAG_ENABLED=True)
+    assert r.rag_ready is False
+    r._admit(bundle, part_b=True)
 
 
 def test_an_ordinary_bundle_is_admitted() -> None:
     s = make()
-    DiscussionTurnRunner._admit(assemble_context(s, _frozen(s)))
+    runner()._admit(assemble_context(s, _frozen(s)))
 
 
 # --- run_stream (task A6) -----------------------------------------------------------------------

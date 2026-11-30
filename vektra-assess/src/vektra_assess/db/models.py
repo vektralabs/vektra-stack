@@ -121,6 +121,10 @@ class ActivityConfigOrm(Base):
         JSONB, server_default=text("'{}'::jsonb")
     )
     rag_enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # revision a0006 (FEAT-028): the REQ-077 attestation of RAG ON, when and by whom (the LMS
+    # user id, as text like ``attested_by``); RAG ON without it is refused by a CHECK
+    rag_attested_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    rag_attested_by: Mapped[str | None] = mapped_column(TEXT)
     end_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     attested_opening_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True)
@@ -689,3 +693,25 @@ class ModelActivationOrm(Base):
     hard_pass: Mapped[bool] = mapped_column(BOOLEAN)
     activated_at: Mapped[datetime] = _ts(default=True)
     activated_by_key_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+
+
+class MaterialReadOrm(Base):
+    """Revision a0007 (FEAT-028): one RAG turn's live eligibility read, written by the worker,
+    read and deleted by the API (module ids and titles only, never content)."""
+
+    __tablename__ = "assess_material_reads"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(
+        ForeignKey("assess_sessions.id", ondelete="CASCADE")
+    )
+    site_id: Mapped[UUID] = mapped_column(
+        ForeignKey("assess_sites.id", ondelete="CASCADE")
+    )
+    readable: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(TEXT)
+    namespace: Mapped[str | None] = mapped_column(TEXT)
+    modules: Mapped[list[Any] | None] = mapped_column(JSONB)
+    read_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=text("clock_timestamp()")
+    )

@@ -356,7 +356,10 @@ def check(
             # ("hai ottenuto il massimo: 10 punti"); "vale"/"su" asks for the maximum itself
             parts = it.parts if as_context_point(key, at) else frozenset()
             allowed = it.maxima if _MAX_CONTEXT.search(before) else it.maxima | parts
-            return da not in allowed or earned(at)
+            # score wording after the value presents it as the student's score, the maximum
+            # included ("10 punti rappresentano il tuo punteggio", PR #230 review)
+            scored_after = bool(_SCORE_WORD.search(sentence, at, _clause_end(at)))
+            return da not in allowed or earned(at) or scored_after
         if _MAX_CONTEXT.search(before):
             return da not in it.maxima
         return da not in it.earned

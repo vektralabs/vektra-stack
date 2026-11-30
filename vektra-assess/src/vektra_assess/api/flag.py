@@ -15,6 +15,7 @@ invalidated. Rate-limited per session (``VEKTRA_ASSESS_FLAG_RPM``).
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -33,6 +34,10 @@ from vektra_assess.errors import already_rated, bad_request, rate_limited
 from vektra_assess.tokens import SessionClaims
 
 router = APIRouter()
+
+#: the flag body is a few bytes: it is read under the session row lock, so a client that sends
+#: the headers and withholds the body must not hold that lock (PR #230 review)
+FLAG_BODY_TIMEOUT_S = 5.0
 
 RATING_UP = "up"
 RATING_DOWN = "down"
@@ -60,7 +65,7 @@ async def flag_turn(
     ):
         # the body is read once the gate passed: a foreign or stale token gets the gate's
         # answer (404 / 401), whatever it sent
-        body = await parse_body(request, FlagRequest)
+        body = await read_flag_body(request)
         if body.rating != RATING_UP:
             # a thumbs down carries its reason: POST .../turns with ``contests_turn``
             raise fail(bad_request("reason_required"))
@@ -102,3 +107,15 @@ async def flag_turn(
         content={"session_id": str(sid), "turn_no": turn_no, "rating": RATING_UP},
         headers={"Cache-Control": "no-store"},
     )
+
+
+async def read_flag_body(
+    request: Request, timeout_s: float = FLAG_BODY_TIMEOUT_S
+) -> FlagRequest:
+    """The flag body, read within ``timeout_s``: a body that does not arrive in time is the 400
+    ``body_timeout``, and the transaction (with the session row lock) ends with it."""
+    try:
+        async with asyncio.timeout(timeout_s):
+            return await parse_body(request, FlagRequest)
+    except TimeoutError:
+        raise fail(bad_request("body_timeout")) from None

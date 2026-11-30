@@ -235,3 +235,136 @@ def test_a_zero_padded_pasted_criterion_is_indexed_by_its_number() -> None:
     from vektra_assess.llm.postcheck.values import _pasted_maxima
 
     assert "criterio 2" in _pasted_maxima("Criterio 02 - Memoria (10 punti)")
+
+
+def test_a_pasted_rubric_without_criterion_headings_indexes_nothing() -> None:
+    """Found by the provider's canary matrix: a pasted rubric with no "Criterio N" heading
+    made the heading walk raise (zip strict on [] and [None]) and failed the student's turn."""
+    from vektra_assess.llm.postcheck.values import _pasted_maxima
+
+    assert (
+        _pasted_maxima("Chiarezza dell'esposizione, uso dei concetti del corso.") == {}
+    )
+
+
+def test_a_turn_with_a_heading_free_pasted_rubric_goes_through_the_gate() -> None:
+    from test_context_rendering_variants import _assign
+
+    from vektra_assess.llm import shipped as shipped_strings
+    from vektra_assess.llm.postcheck.gate import SentenceGate
+
+    s = _assign(pasted_rubric="Chiarezza e uso dei concetti del corso.", criteria=())
+    flags = s.header.flags.model_copy(update={"rubric_source": "pasted"})
+    s = s.model_copy(update={"header": s.header.model_copy(update={"flags": flags})})
+    gate = SentenceGate(
+        assemble_context(s, _frozen(s)), shipped_strings.get("it"), "BR009"
+    )
+    (unit,) = gate.feed("Rileggi la parte sulla memoria di lavoro.")
+    assert not unit.marked
+
+
+# --- rubric sub-scores taken from the context (F1 2026-11-19) ---------------------------------------
+
+_SUB_RUBRIC = (
+    "Criterio 1 - Condizionamento classico (10 punti): definizioni corrette (4), ruolo di stimolo "
+    "e conseguenza (3), due esempi pertinenti (3). Criterio 2 - Rinforzo e punizione (10 punti): "
+    "effetto aumenta/diminuisce (4), significato di positivo/negativo (3), esempi (3). Criterio 3 "
+    "- Tolman (10 punti): esperimento descritto (4), apprendimento latente (3), S-O-R contro S-R (3)."
+)
+
+
+def _sub_index(solution: str | None = None):  # type: ignore[no-untyped-def]
+    """The F1 shape: a quiz (Domanda 1 1/1, Domanda 2 2,5/5) with a pasted rubric."""
+    s = make(pasted_rubric=_SUB_RUBRIC, solution_text=solution)
+    if (
+        solution is not None
+    ):  # the solution is in context only with the teacher's toggle
+        flags = s.header.flags.model_copy(update={"show_solution": True})
+        s = s.model_copy(
+            update={"header": s.header.model_copy(update={"flags": flags})}
+        )
+    return value_index(assemble_context(s, _with_review(s, _ALL, "unreadable")))
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "[Criterio 2]: la rubrica valuta soprattutto «effetto aumenta/diminuisce» (4 punti) e "
+        "«significato di positivo/negativo» (3 punti).",
+        "Secondo la rubrica avresti dovuto descrivere l'esperimento (4 punti): Tolman fece "
+        "esplorare i ratti anche senza ricompensa.",
+        "Avresti dovuto spiegare l'apprendimento latente (3 punti): cioè l'apprendimento senza "
+        "rinforzo.",
+        "Il [Criterio 3] vale 10 punti.",
+        "Il [Criterio 2] vale complessivamente 10 punti.",
+        "[Criterio 2]: effetto aumenta/diminuisce (4 punti), poi gli esempi.",
+        "[Criterio 2]: 4 punti.",
+        "Il punteggio massimo del [Criterio 2] è 10 punti.",
+    ],
+)
+def test_a_sub_score_written_in_the_pasted_rubric_is_accepted(sentence: str) -> None:
+    out = check(sentence, _sub_index())
+    assert out.replaced == 0 and out.text == sentence
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Nel [Criterio 2] hai ottenuto 4 punti.",  # earned: no per-criterion mark exists
+        "Hai preso 4 punti.",  # unattributed, but presented as obtained
+        "Ti hanno tolto 3 punti sull'esperimento.",
+        "Nel [Criterio 2] vale 7 punti.",  # not in the rubric
+        "Il [Criterio 2] vale 4 punti.",  # a sub-score is not what the criterion is worth
+        "L'esperimento vale 6 punti.",  # unattributed, not in the context
+        "Nel [Criterio 2] hai ottenuto quattro punti.",  # spelled out: always replaced
+        "Il tuo punteggio è 4.",  # a score word, not a rubric point
+        "Il punteggio del [Criterio 2] è di 4 punti.",
+        "Il voto è 3.",
+        # PR #230 review: earned wording after the value, a modified worth statement
+        "[Criterio 2]: 4 punti assegnati a te.",
+        "Il [Criterio 2] vale complessivamente 4 punti.",
+        "Il [Criterio 2] vale in tutto 4 punti.",
+        "[Criterio 2]: 4 punti rappresentano il tuo punteggio.",
+        "[Criterio 2]: 10 punti rappresentano il tuo punteggio.",  # the maximum is not a score
+        "4 punti nel [Criterio 2] rappresentano il tuo punteggio.",  # its label after it
+    ],
+)
+def test_a_rubric_number_never_becomes_an_obtained_or_invented_score(
+    sentence: str,
+) -> None:
+    assert check(sentence, _sub_index()).replaced == 1, sentence
+
+
+def test_a_quiz_mark_is_still_checked_against_the_snapshot() -> None:
+    """A number the rubric happens to contain is no licence on an item with a snapshot mark."""
+    idx = _sub_index()
+    assert check("Nella [Domanda 2] hai 4 punti.", idx).replaced == 1
+    assert check("Nella [Domanda 2] il punteggio è 3.", idx).replaced == 1
+    assert check("Nella [Domanda 2] hai ottenuto 2,5/5 punti.", idx).replaced == 0
+
+
+def test_points_in_the_solution_in_context_are_accepted() -> None:
+    sol = "Risposta attesa: definizione (2 punti) e un esempio (5 punti)."
+    sentence = "La soluzione chiede un esempio (5 punti)."
+    assert check(sentence, _sub_index(sol)).replaced == 0
+    assert check(sentence, _sub_index()).replaced == 1  # not in context: not accepted
+
+
+def test_a_derived_lost_score_is_replaced_like_any_invented_one() -> None:
+    """F1 demo 2026-11-20 (open-answer activity, pasted rubric "esperimento descritto (4),
+    apprendimento latente (3), S-O-R contro S-R (3)"): the model guessed how a 4/10 splits and
+    wrote "hai perso i 6 punti" (3 + 3). No such split exists in the context, and "perso" is
+    score wording: the value is replaced by design. A written sub-score in neutral wording
+    still passes."""
+    idx = _sub_index()
+    demo = (
+        "- La mia lettura (da verificare all'orale): probabilmente hai preso i punti relativi "
+        "alla descrizione base del labirinto ma hai perso i 6 punti legati a "
+        "“apprendimento latente” e “S-O-R contro S-R”."
+    )
+    out = check(demo, idx)
+    assert out.replaced == 1 and f"hai perso i {REPLACEMENT} punti" in out.text
+    assert (
+        check("Mancano i 6 punti legati all'apprendimento latente.", idx).replaced == 1
+    )
+    assert check("Mancano i 3 punti dell'apprendimento latente.", idx).replaced == 0

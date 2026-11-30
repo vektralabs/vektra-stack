@@ -289,7 +289,8 @@ class StartAttemptOrm(Base):
 
 
 class TurnFlagOrm(Base):
-    """REQ-103 'segnalato dallo studente' marker (revision 0030): one per bot turn."""
+    """REQ-103 rating of one bot turn (revision 0030; a0009, FEAT-034): ``down`` (contested,
+    ``reason_turn_no`` = the student turn carrying the reason, none on older rows) or ``up``."""
 
     __tablename__ = "assess_turn_flags"
 
@@ -298,6 +299,8 @@ class TurnFlagOrm(Base):
     )
     turn_no: Mapped[int] = mapped_column(INTEGER, primary_key=True)
     created_at: Mapped[datetime] = _ts(default=True)
+    rating: Mapped[str] = mapped_column(TEXT, server_default="down")
+    reason_turn_no: Mapped[int | None] = mapped_column(INTEGER)
 
 
 class StartBreakerOrm(Base):
@@ -713,5 +716,25 @@ class MaterialReadOrm(Base):
     namespace: Mapped[str | None] = mapped_column(TEXT)
     modules: Mapped[list[Any] | None] = mapped_column(JSONB)
     read_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=text("clock_timestamp()")
+    )
+
+
+class ConfigRevealOrm(Base):
+    """Revision a0008 (FEAT-030): the worker's answer to one teacher read-back of a sealed config
+    field ("Mostra"): a status code and, for ``ok``, the field re-sealed to the request's
+    ephemeral public key. Never plaintext. Read and deleted by the API at once."""
+
+    __tablename__ = "assess_config_reveals"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    site_id: Mapped[UUID] = mapped_column(
+        ForeignKey("assess_sites.id", ondelete="CASCADE")
+    )
+    cmid: Mapped[int] = mapped_column(BIGINT)
+    field: Mapped[str] = mapped_column(TEXT)
+    status: Mapped[str] = mapped_column(TEXT)
+    sealed_value: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=text("clock_timestamp()")
     )

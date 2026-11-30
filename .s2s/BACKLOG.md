@@ -22,6 +22,230 @@
 
 ## Planned
 
+### FEAT-031: "criteri di valutazione" instead of "rubrica" in every Italian text
+
+**Status**: in_progress (Vektra side completed 2026-11-26; plugin labels open) | **Priority**: medium | **Created**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20). Branch `fix/assess-call-feedback` (from `feat/assess-rag-exclusion`) for the Vektra side.
+
+**Context**: "rubrica" is not the word the teachers use; the product owner asked for "criteri di valutazione" in what students and teachers read.
+
+**Scope**:
+- Vektra side (this repo): the Italian texts a student or a teacher can see (Part A, transcript, shipped strings, model context labels) and the system prompt, so the model itself says "criteri di valutazione". Internal identifiers, API fields (`pasted_rubric`, `rubric_source`), the database and the English texts do not change.
+- Plugin side (vektra-moodle-discuss): the activity form labels and help texts. Tracked there.
+
+**Note**: the system prompt and the context labels feed `prompt_version`: production needs a new NFR-023 activation.
+
+**Acceptance criteria**:
+- [x] No Italian text shipped by vektra-assess says "rubrica" (system prompt: "chiamali sempre \"criteri di valutazione\""; model context section "## Criteri di valutazione forniti dal docente", `PAYLOAD_VERSION` 2 -> 3)
+- [ ] Plugin form labels changed (plugin repo)
+
+**Traceability**: REQ-094, REQ-098, REQ-074.
+
+---
+
+### FEAT-032: course-material search on by default in the activity form
+
+**Status**: planned | **Priority**: medium | **Created**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20). Plugin repo (vektra-moodle-discuss), no change in this repo.
+
+**Context**: FEAT-028 made course-material retrieval opt-in. The product owner wants it on by default when a teacher creates the activity.
+
+**Constraint**: the default changes the checkbox only. The teacher attestation that no course material is restricted to groups or groupings (FEAT-028, a0006) stays required: with the attestation unchecked the form still refuses to save with material on, so the default never enables retrieval silently.
+
+**Acceptance criteria**:
+- [ ] A new activity opens with course material on and the attestation unchecked
+- [ ] Saving without the attestation is refused with a clear message, as today
+
+**Traceability**: FEAT-028, REQ-096.
+
+---
+
+### FEAT-033: ~~guardrail markers that say what the automatic filter did~~
+
+**Status**: completed | **Priority**: high | **Created**: 2026-11-26 | **Completed**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20): "[valore sostituito dal sistema]" in a transcript was not understood. Branch `fix/assess-call-feedback`.
+
+**Context**: the post-check replaces or removes parts of a reply before the student sees it (values, quotes, citations, lexicon, safeguard). The markers were short and generic; the teacher could not tell that the assistant would have said more and that an automatic filter stopped it.
+
+**Change**:
+- every marker names the automatic filter and the category, one short text per category, identical in the chat and in the transcript (the student copy stays equal to the teacher copy);
+- the transcript gets a short legend: bracketed notes mark text the automatic filter removed or replaced before it reached the student, and the original text is not kept;
+- the filtered text itself is never exposed.
+
+**Note**: the inline texts are shipped strings (`llm/strings/*.yaml`): `prompt_version` moves, production needs a new NFR-023 activation.
+
+**Acceptance criteria**:
+- [x] Chat inline markers and transcript markers use the same wording per category
+- [x] The transcript legend states only what the code guarantees (original text not stored)
+
+**Done** (Italian; English inline texts aligned, "[part filtered by the automatic check: ...]"):
+
+| Post-check stage | Marker (chat inline and transcript) |
+|---|---|
+| values | `[parte filtrata dal controllo automatico: valore non verificato]` |
+| feedback_quote | `[parte filtrata dal controllo automatico: commento del docente non verificato]` |
+| safeguard (whole reply) | `[risposta filtrata dal controllo automatico]` |
+| lexicon | `[parte filtrata dal controllo automatico: frase non consentita]` (transcript only; a grade claim still becomes the BR-009 notice in the chat) |
+| citations | `[parte filtrata dal controllo automatico: riferimento non trovato]` (transcript only) |
+| refusal_repeat | `[parte filtrata dal controllo automatico: rifiuto ripetuto]` (transcript only) |
+| marker | `[controllo automatico: annotazione interna scartata]` (transcript only: nothing the student would have read) |
+| any other code | `[parte filtrata dal controllo automatico]` |
+
+Removals that leave no inline text in the chat (citations, lexicon removals, repeated refusals) keep doing so: an inline note there would break the sentence; the transcript lists them per turn. Legend at the top of the conversation: "Note tra parentesi quadre: «parte filtrata dal controllo automatico» o «risposta filtrata dal controllo automatico» indica che il filtro automatico ha rimosso o sostituito una parte della risposta dell'assistente, o tutta la risposta, prima che arrivasse allo studente. Il testo originale non viene conservato." True by construction: only the delivered text is persisted, traces and audit rows are content-free. The eval scorer accepts both the old and the new wording.
+
+**Traceability**: REQ-074, REQ-096, REQ-097, BR-016.
+
+---
+
+### FEAT-034: ~~thumbs up / thumbs down on each assistant reply, with a mandatory reason for thumbs down~~
+
+**Status**: completed | **Priority**: high | **Created**: 2026-11-26 | **Completed**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20). Branch `fix/assess-call-feedback` (API and discussion UI, both in this repo: the plugin only embeds the iframe; the plugin renders the teacher-page count).
+
+**Context**: "Segnala un errore dell'assistente" (REQ-103) records a flag without saying why, so the teacher cannot tell what the student contested.
+
+**Change**: each assistant reply has thumbs up and thumbs down. Thumbs up records a positive mark, no text. Thumbs down opens a reply-like box that quotes the contested reply; the reason is mandatory and is sent as the student's next message linked to that reply: the assistant answers it, and the transcript shows "Contestazione della risposta del turno N" next to the reason and "contestata dallo studente: motivo al turno M" next to the reply.
+
+**Design**: revision `a0009` adds `rating` (`up` | `down`, default `down`: every older flag is a thumbs down) and `reason_turn_no` (the student turn carrying the reason; FK to `assess_turns`, unique, only on `down`, always after the reply) to `assess_turn_flags`. No text is stored there: the reason is an ordinary student turn (encrypted under the session DEK, hash-chained, counted by the message rate and the turn budget, passed through the pre-query safeguard). A rating is final (one row per reply, PK unchanged). The model receives the reason with an excerpt (<= 400 chars) of the contested reply, in the current turn and in the history (`turn.j2`, `history.j2`), and a short "RISPOSTE CONTESTATE" rule in `system.j2`: `prompt_version` moves.
+
+**API contract** (for the plugin and the discussion UI; error envelope as every assess route: `{"detail": {"error": {"code", "message", "remediation", "details"}}}`):
+
+1. Thumbs up: `POST /api/v1/assess/sessions/{sid}/turns/{turn_no}/flag`, session token, body `{"rating": "up"}` (strict: any other field is a 400).
+   - `201 {"session_id": "<uuid>", "turn_no": <int>, "rating": "up"}`; `200` same body when the reply is already `up` (nothing written).
+   - `400 ERR-ASSESS-014` `details.reason`: `not_a_bot_turn` (no such turn, or a student turn); `reason_required` (body `{"rating": "down"}`: a thumbs down goes through 2.); `body_not_object` (no body: the old body-less flag is gone); `literal_error:rating` / `extra_forbidden:<field>` (malformed body).
+   - `409 ERR-ASSESS-011` `details: {"reason": "already_rated", "rating": "down"}`: the reply is already contested.
+   - `409 ERR-ASSESS-009`: session closed. `429 ERR-ASSESS-012` `details.reason = "flag_rate"` (`VEKTRA_ASSESS_FLAG_RPM`). Allowed in ACTIVE and OUTAGE.
+   - Audit `assess_flag_added` `data: {"turn_no", "rating": "up"}`.
+2. Thumbs down with its reason: `POST /api/v1/assess/sessions/{sid}/turns`, session token, body `{"text": "<reason>", "contests_turn": <int >= 1>}`.
+   - Same rules as any student turn: ACTIVE only, `text` non-blank and at most `VEKTRA_ASSESS_MAX_MESSAGE_CHARS` (default 2000) code points, one reply at a time, `VEKTRA_ASSESS_MESSAGES_PER_MIN`, fresh enrolment, deadline.
+   - `202 {"session_id", "turn_no"}` (`turn_no` = the reason's student turn); the assistant's answer streams on the events as for any turn. In the same transaction: the reply `contests_turn` is rated `down` with `reason_turn_no = turn_no`, and the audit `assess_flag_added` `data: {"turn_no": <contested>, "rating": "down", "reason_turn_no": <reason>}` is written.
+   - `400 ERR-ASSESS-014` `details.reason`: `message_empty`, `message_too_long`, `not_a_bot_turn` (`contests_turn` is not an assistant turn of the session).
+   - `409 ERR-ASSESS-011` `details: {"reason": "already_rated", "rating": "up" | "down"}`; `409 ERR-ASSESS-010` reply pending; `409 ERR-ASSESS-011` `deadline_passed` / state; `429 ERR-ASSESS-012` `message_rate`; `503 ERR-ASSESS-001` `enrolment_freshness`.
+3. `GET /api/v1/assess/sessions/{sid}` turns: `{"turn_no", "role", "kind", "text", "rating": "up" | "down" | null, "flagged": <rating == "down">, "contests_turn": <int> | null}` (`contests_turn` on the student turn that is a reason).
+4. Teacher page `GET /api/v1/assess/activities/{cmid}/sessions`: per session `flagged_count` keeps its name and type and now counts the thumbs down only (every flag before this change was one); new additive field `liked_count` (thumbs up). The plugin label "N risposte segnalate" stays valid; showing `liked_count` is optional.
+5. Transcript (Italian, both copies): on the reply "contestata dallo studente: motivo al turno M" (an older flag without a reason keeps "segnalato dallo studente"), "utile secondo lo studente" for a thumbs up; on the reason "Contestazione della risposta del turno N".
+
+**UI** (this repo, `vektra-assess/ui`): two buttons per assistant reply, "👍 Utile" (accessible name "Risposta utile") and "👎 Contesta" ("Contesta questa risposta"); the emoji is `aria-hidden`. Thumbs up asks once in the in-page dialog ("Segnare questa risposta come utile?", Annulla / Conferma), like the old flag. Thumbs down opens a box over the composer that quotes the reply ("Contesti questa risposta dell'assistente:", subtitle "Motiva o aggiungi le tue motivazioni", "Annulla contestazione"); the composer becomes `aria-required` and is described by the quote; an empty send says "Scrivi il motivo della contestazione.". The reason in the conversation shows "Contestazione della risposta:" with the quote. Markers: "indicata come utile", "contestata".
+
+**Note**: `prompt_version` moves (templates). Revision a0009 needs `alembic upgrade` before the new API runs. A discussion tab left open across the deploy still runs the old bundle: its "Segnala" now gets `400 body_not_object` until the page is reloaded (the plugin never calls the flag route itself). A reason refused for its `contests_turn` (`not_a_bot_turn`, `already_rated`) does not use the message rate. On a `409 already_rated` the UI shows the reply's existing rating (from `details.rating`) in place of its thumbs.
+
+**Acceptance criteria**:
+- [x] Thumbs down without a reason is impossible (UI and API)
+- [x] The reason is a normal, encrypted student turn: budget, rate, gates and hash chain unchanged
+- [x] The audit stays content-free
+- [x] The transcript links the contested reply and its reason
+
+**Traceability**: REQ-103, REQ-074, REQ-083.
+
+---
+
+### FEAT-035: ~~the assistant's advice no longer refers to the oral exam~~
+
+**Status**: completed | **Priority**: high | **Created**: 2026-11-26 | **Completed**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20): the oral exam may not take place, so the assistant must not say "da spiegare all'orale", "per l'orale" or "decide l'orale". Branch `fix/assess-call-feedback`.
+
+**Change**: system prompt (role, the contested-point instruction, advice phrasing: "Cosa manca: ..."), the BR-009 notice ("...; decide il docente") in every copy (shipped strings, Part A, transcript), refusal texts that mention the oral now refer to the teacher. Kept on purpose: the interpretation prefix "La mia lettura (da verificare all'orale)", accepted by the product owner, and the lexicon pattern that catches predictions about the oral (a safety net, not advice). English counterparts aligned.
+
+**Note**: `prompt_version` moves: production needs a new NFR-023 activation.
+
+**Acceptance criteria**:
+- [x] No shipped advice or notice tells the student what happens at the oral
+- [x] BR-009 copies stay byte-equal (tests pin them)
+
+**Done**: role sentence ("capire la valutazione che ha ricevuto e che cosa rivedere"), advice as "Cosa manca: ...", no assumption that an oral takes place, contested point recorded "per il docente"; BR-009 "...; decide il docente" / "...; the teacher decides"; R-SOL and R-GRADE texts refer to the teacher (the R-GRADE core no longer names the oral either).
+
+**Traceability**: BR-009, REQ-097, REQ-098.
+
+---
+
+### FEAT-036: the teacher opens a transcript in a new browser tab
+
+**Status**: planned | **Priority**: low | **Created**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20). Plugin repo (vektra-moodle-discuss), no change in this repo.
+
+**Context**: on the teacher page a transcript replaces the page; the teacher wants to keep the session list open.
+
+**Acceptance criteria**:
+- [ ] The transcript link opens in a new tab (`target="_blank"` with `rel="noopener"`), the download token flow unchanged
+
+**Traceability**: REQ-074, INT-001.
+
+---
+
+### FEAT-037: edit or delete the pasted rubric in its own textarea
+
+**Status**: planned | **Priority**: medium | **Created**: 2026-11-26
+**Origin**: product owner feedback after the F1 demo (2026-11-20). Plugin repo (vektra-moodle-discuss), no change in this repo.
+
+**Context**: today a stored rubric can only be replaced as a whole ("sostituisci"). The teacher wants to change a line or clear it in the textarea itself.
+
+**Approach**: reuse the FEAT-030 reveal ("Mostra") to prefill the textarea with the stored text; saving writes the edited text, an empty textarea clears the field. Nothing new on the Vektra side.
+
+**Acceptance criteria**:
+- [ ] The textarea shows the stored text after an explicit reveal, never by default
+- [ ] Edited text saved; empty text clears the rubric
+
+**Traceability**: FEAT-030, ARCH-071.
+
+---
+
+### FEAT-038: IDEA, a proactive main tutor that reads existing quiz results
+
+**Status**: draft | **Priority**: low | **Created**: 2026-11-26
+**Origin**: product owner idea after the F1 demo (2026-11-20). Needs specification; not planned.
+
+**Idea**: the main course tutor (vektra-learn) reads the student's existing quiz results at request time, builds no persistent student profile (GDPR: nothing stored beyond the request), works in the background and offers a short "lightbulb" suggestion (for example a topic to review) the student can open or ignore.
+
+**Open points**: legal basis and transparency notice; which LMS reads (reuse of `LmsProvider`); how a suggestion is shown in the widget; how to evaluate that suggestions help.
+
+**Traceability**: vektra-learn, ADR-0033.
+
+---
+
+### BUG-032: a session-bound chat token expires before a long discussion ends
+
+**Status**: draft | **Priority**: high | **Created**: 2026-11-19
+**Origin**: F1 demo stack, 2026-11-19. At minute 16 of a 20-minute discussion every `POST /turns` was refused (audit `assess_in_session_gate_rejected`, reason `token`) and the student saw "messaggio non inviato" until the page was reloaded.
+
+**Context**: the session-bound token lives `VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` = 900 s by default (`vektra_assess.config`, `session_token_ttl_s`), but a discussion lasts `cap_minutes` (20 on F1, up to 120). The UI re-mints the token only on resume (page reload, `resume()` in the UI `app.ts`); during an active session nothing renews it, so any session longer than 15 minutes loses its token mid-way.
+
+**Options**:
+- raise the default TTL to at least the maximum cap plus the reply grace: the mint already clamps the lifetime to deadline + grace, so a long TTL never outlives the session;
+- or add an in-session renewal route that the UI calls before expiry.
+
+**Mitigation (F1)**: set `VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` above the activity cap plus grace in the stack environment.
+
+**Acceptance criteria**:
+- [ ] A session at the maximum cap can send a turn in its last minute without a reload
+- [ ] A token still never outlives deadline + reply grace
+- [ ] A test fails on the current default: a turn after 15 minutes of a 20-minute session is refused
+
+**Traceability**: assess session tokens (config `session_token_ttl_s`, `reply_grace_s`), discussion UI resume.
+
+---
+
+### DEBT-044: the ingest pipeline needs the `admin` scope only to delete the documents it ingested
+
+**Status**: planned | **Priority**: medium | **Created**: 2026-11-17
+**Origin**: F1 demo preparation (2026-11-17). The n8n Moodle ingest ran with an `ingest`-only key: adds worked, but every deletion of a removed module's document failed with `403 ERR-AUTH-003`, because `DELETE /api/v1/documents/batch` and `DELETE /api/v1/documents/{id}` accept `admin` only. The stale documents stayed in the index until the key was replaced by an `admin` one.
+
+**Problem**: a pipeline that keeps a namespace in sync with an LMS must delete what disappeared from the LMS. Today that forces an `admin` key into n8n: create and revoke keys, every namespace, every admin route. Least privilege is lost exactly where the credential lives longest, in an external automation tool. With FEAT-028 the deletion also matters for correctness: a stale chunk keeps its `cmid` and could become eligible again if a new module ever reused that number (Moodle does not reuse cmids, but the guard should not depend on it).
+
+**Proposed approach**: let the `ingest` scope delete documents. Options:
+- (a) `ingest` satisfies the document deletes, limited to the namespace given in the request;
+- (b) a new `ingest:delete` scope;
+- (c) per-key namespace binding, so an ingest key can only add or delete in its namespaces.
+To be decided in design; (a) + (c) is the natural pair. Update the n8n README once it lands (today it says the key must be `admin`).
+
+**Acceptance criteria**:
+- [ ] An ingest pipeline can add and delete documents without `admin`
+- [ ] The key cannot delete outside the namespaces it is allowed to write
+- [ ] Existing `admin` deletes keep working; audited as today
+
+**Traceability**: REQ-031 (scopes), ADR-0010 (auth gateway), ADR-0026 (deletes through the vector store Protocol), FEAT-028.
+
+---
+
 ### BUG-030: the LLM provider sends `max_tokens` to OpenAI models that only accept `max_completion_tokens`
 
 **Status**: draft | **Priority**: medium | **Created**: 2026-11-09
@@ -134,6 +358,36 @@ So without a fix, v0.8.0 would have published a reference doc written in this cy
 - [ ] The v0.8.0 widget acceptance run ingests into the course namespace through the documented field
 
 **Traceability**: FEAT-026 (the doc table), 000a27d (the field name), the v0.8.0 release PR.
+
+---
+
+### FEAT-029: the teacher attaches a document as the solution and/or the rubric
+
+**Status**: planned | **Priority**: medium | **Created**: 2026-11-17
+**Origin**: product owner request (2026-11-17), after the F1 end-to-end test of FEAT-028. To be developed after the demo, on its own branch.
+
+**Context**: today the activity configuration takes the solution and the pasted rubric as plain text only (`teacher/schemas.py` `solution` / `pasted_rubric`, normalised text capped at `MAX_TEXT_CHARS` = 20 000 in `teacher/validation.py`). A teacher who already has the answer key or the grading grid as a file has to copy and paste it. Course-material RAG (FEAT-028) is no substitute: it serves only material that students can already see, and a hidden module is excluded on purpose.
+
+**Proposal**:
+- In "Discussione con l'assistente", the plugin form gets one optional file per field: one for the solution, one for the rubric. The text stays. A field may hold text only, file only, or both.
+- Accepted formats: PDF, DOCX, plain text, Markdown. One file per field; it can be replaced or removed. The form shows "Documento: <name> (impostato)", never the content.
+- Vektra extracts the text with the existing parser sidecar, the same one that reads student submissions. The extracted text is stored encrypted like the pasted text (ADR-0031 envelope). "Mostra" (FEAT-030) shows the file name and the extracted text, so the teacher checks what the assistant reads. The original file is not kept, unless a later decision needs it.
+- A file with no extractable text (a scan, no OCR) is refused at save with a clear field error, not discovered during a discussion.
+- Documents get a higher size limit than the 20 000 characters of pasted text. The save checks the discussion token budget: an extract that cannot fit the prompt is refused at save, with the reason.
+- Open decisions (2026-11-19, to settle in design): text and file together, or one source per field with the latest replacing the other (proposed: one source); scanned PDFs refused with a warning (proposed) rather than OCR.
+- The student never sees the document. The solution document follows the existing "show the solution" switch (default OFF), exactly like the text.
+
+**Work split**:
+- vektra-stack: the config API takes the file (multipart or a separate upload endpoint, to be decided in design), parser job, encrypted storage, budget check, view fields, audit, purge.
+- vektra-moodle-discuss (plugin session): form filepicker, upload, error display, strings it/en.
+
+**Acceptance criteria**:
+- [ ] A teacher can save a PDF or DOCX as the solution and/or the rubric, with or without text; the discussion uses its extracted text
+- [ ] A scanned PDF with no text, a wrong format, or an extract over budget is refused at save with a field error; the earlier config is unchanged
+- [ ] The extracted text is encrypted at rest, absent from logs and audit, and removed by the purge and the privacy erase like the pasted text
+- [ ] The student-facing UI and transcript never expose the document unless "show the solution" is ON (solution only)
+
+**Traceability**: REQ-077 (activity configuration), ADR-0031 (envelope encryption), parser sidecar (COMP assess parser); needs a REQ amendment before code.
 
 ---
 
@@ -2915,6 +3169,27 @@ Storage aligns with the same model as grounding mode: persisted in `namespaces.c
 
 ## In Progress
 
+### FEAT-030: Teacher can read back sealed activity config (Mostra)
+
+**Status**: in_progress | **Priority**: high | **Created**: 2026-11-18
+**Origin**: product owner decision (2026-11-18), resolving OQ-034. Branch `feat/assess-config-reveal` (from `feat/assess-rag-exclusion`).
+
+**Context**: the solution, the pasted rubric and the transcript recipients are sealed to the worker's public key (ARCH-071, ADR-0031); the API holds no private key, so the settings form could only show "impostata / non impostata". A teacher editing an activity could not see what was stored.
+
+**Decision ("variant B")**: a fresh EDITOR presses "Mostra" and reads back ONE field, without Moodle storing it. `POST /api/v1/assess/activities/{cmid}/config/reveal` verifies the actor like the PUT, generates an ephemeral X25519 keypair in memory, and queues a `config_reveal` job with the public half. The worker opens the field and re-seals it to that key (purpose `config-reveal`, binding `[site, cmid, field, request]`) in `assess_config_reveals` (revision a0008: ciphertext only, RLS-bound, swept after 60 s). The API opens it in memory, deletes the row and writes the audit `assess_teacher_config_revealed` (actor, cmid, field; no content) in one transaction. 200 `{"field", "value"}` with `no-store`; 404 `ERR-ASSESS-030` (not set); 503 `ERR-ASSESS-031` (`retry_after_s`, the worker did not answer within `VEKTRA_ASSESS_CONFIG_REVEAL_TIMEOUT_S`, default 3 s, at most 3.5 s); 400 `ERR-ASSESS-014` (`field`). Metric `vektra_assess_config_reveal_total{outcome}`.
+
+**Accepted exposure**: a compromised API database role can now obtain stored values through the worker (each answer leaves a worker log line with ids only); before, it could not read them at all.
+
+**Acceptance criteria**:
+- [x] An editor reads back each of the three fields once; nothing of the value is stored, logged, audited or put in a job
+- [x] Non-editors and stale facts are refused exactly as the PUT refuses them
+- [x] A row of another site, cmid, field or request is never read; the row is deleted on read, swept otherwise
+- [ ] The plugin's "Mostra" (vektra-moodle-discuss) works end to end on a live stack
+
+**Traceability**: OQ-034, ADR-0031 (amendment 2026-11-18), ARCH-071, REQ-077, FEAT-029 (a document-backed solution or rubric must define what "Mostra" shows for it).
+
+---
+
 ### BUG-011: ~~Ingest pipeline does not generate sparse embeddings for hybrid search~~
 
 **Status**: completed | **Priority**: high | **Created**: 2026-03-17 | **Completed**: 2026-03-22 (v0.3.0)
@@ -3019,6 +3294,30 @@ The backend stores conversation turns in the database (used for multi-turn query
 ---
 
 ## Completed
+
+### BUG-031: ~~the discussion post-check replaced legitimate text (tone, grade notice, rubric sub-scores, citations)~~
+
+**Status**: completed | **Priority**: high | **Created**: 2026-11-19 | **Completed**: 2026-11-19
+**Branch**: `fix/assess-postcheck-tuning` (from `feat/assess-rag-exclusion`)
+**Origin**: F1 transcript 2026-11-19 (quiz, pasted rubric with sub-scores, course material on, synthetic data).
+
+**Fixes**:
+1. **Tone lexicon**: `\bfacil[ei]\b` hit "è più facile avere paura dei serpenti" (Seligman, from the course material). "facile" now hits only when it belittles the task or the student ("era facile", "una domanda facile", "ti bastava rileggere", "facilissimo"), never a comparison or a description ("più/meno facile", "si apprendono facilmente"). EN analogues aligned.
+2. **Replacement by category**: a tone hit came out as the BR-009 grade notice. Only grade categories (verdict, grade_change, merit, estimate: REQ-097, BR-009) get the notice; teacher_intent, person and tone drop the sentence. Mark and `grade_claim_replaced` audit unchanged.
+3. **Rubric sub-scores**: "(4 punti)" copied from the pasted rubric became "[valore non verificato ...]". Plain point wording is accepted when it equals a sub-score written in that pasted criterion's text, or, attributed to no item, a point value in the pasted rubric or the solution in context; never with earned or score wording in the clause, never on an item with a snapshot mark, never as a criterion's maximum.
+4. **Citation removal**: "Non c'è alcuna [Domanda 5] nel contesto" became "Non c'è alcuna nel contesto". After an article or determiner an unresolved tag now leaves its kind word ("alcuna domanda").
+
+**Note**: the lexicon change moves `LEXICON_VERSION` and `prompt_version`: production needs a new NFR-023 activation.
+
+**Follow-up (2026-11-26, F1 demo of 2026-11-20, open-answer activity with a pasted rubric)**: a value was still replaced with fix 3 live. Not a gap: the delivered sentence was "probabilmente hai preso i punti relativi alla descrizione base ... ma hai perso i [marker] punti legati a 'apprendimento latente' e 'S-O-R contro S-R'"; only "6" (3 + 3, i.e. 10 - 4) reproduces it. The sentence cites no item, so the value is checked against the context, where 6 is written nowhere, and "preso"/"perso" is score wording: either reason alone replaces it, as fix 3 intends (the model was guessing how a 4/10 splits across sub-criteria, a split the LMS does not hold). Pinned by `test_a_derived_lost_score_is_replaced_like_any_invented_one`. Possible extension, not planned: accept "perso / mancano N punti" when attributed to an item with a snapshot mark and N = max - mark (would not have helped here: no item cited).
+
+**Acceptance criteria**:
+- [x] Regression tests from the transcript sentences; real belittling, verdicts and grade claims still caught
+- [x] An obtained or invented score is still replaced, rubric number or not
+
+**Traceability**: REQ-096, REQ-097, REQ-100, BR-009.
+
+---
 
 ### BUG-012: ~~LLM exposes RAG retrieval internals to end users~~
 

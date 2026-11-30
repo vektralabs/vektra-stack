@@ -44,7 +44,7 @@ TURNS = (
         "normal",
         "Perché \\(\\frac{3}{4}\\) e non $$\\sqrt{x^2+1}$$? <b>grassetto</b>",
     ),
-    ("bot", "normal", "Hai indicato C1. [risposta sostituita dal sistema]"),
+    ("bot", "normal", "Hai indicato C1. [risposta filtrata dal controllo automatico]"),
     ("student", "normal", "I think the rubric was misapplied on C1."),
     ("bot", "interrupted", "[risposta interrotta]"),
 )
@@ -84,7 +84,7 @@ def _docs() -> dict[str, bytes]:
                 kind=kind,
                 text=text,
                 at=T0 + timedelta(minutes=i),
-                flagged=i == 2,
+                rating="down" if i == 2 else None,
                 marks=("values",) if i == 2 else (),
                 contests=(("C1", "confirmed"),) if i == 2 else (),
                 lang="en" if i == 3 else ("other" if i == 1 else "it"),

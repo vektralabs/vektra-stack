@@ -59,25 +59,43 @@ CONTEST_STATUS = {
     "confirmed": "confermato dallo studente",
     "corrected": "corretto dallo studente",
 }
-#: post-check stage codes (``TurnResult.marks``) and the marker each one shows
+#: post-check stage codes (``TurnResult.marks``) and the marker each one shows (FEAT-033): each
+#: names the automatic filter and the category. The three the chat shows inline (values, quotes,
+#: a reply replaced as a whole) are the shipped strings word for word (a test pins them), so the
+#: teacher reads the same note the student saw. "marker" removed only the model's internal
+#: markup, never text the student would have read.
+_FILTERED = "[parte filtrata dal controllo automatico: {}]"
 MARK_LABELS = {
-    "safeguard": "[risposta sostituita dal sistema]",
-    "lexicon": "[frase sostituita dal sistema]",
-    "values": "[valore sostituito dal sistema]",
-    "feedback_quote": "[citazione sostituita dal sistema]",
-    "citations": "[citazione rimossa dal sistema]",
-    "marker": "[marcatore rimosso dal sistema]",
+    "safeguard": "[risposta filtrata dal controllo automatico]",
+    "lexicon": _FILTERED.format("frase non consentita"),
+    "values": _FILTERED.format("valore non verificato"),
+    "feedback_quote": _FILTERED.format("commento del docente non verificato"),
+    "citations": _FILTERED.format("riferimento non trovato"),
+    "refusal_repeat": _FILTERED.format("rifiuto ripetuto"),
+    "marker": "[controllo automatico: annotazione interna scartata]",
 }
-MARK_OTHER = "[testo modificato dal sistema]"
+MARK_OTHER = "[parte filtrata dal controllo automatico]"
+#: what the markers mean, once per transcript. True by construction: only the delivered text of a
+#: reply is persisted (the turn ciphertext); traces and audit rows are content-free.
+MARKERS_LEGEND = (
+    "Note tra parentesi quadre: «parte filtrata dal controllo automatico» o «risposta filtrata "
+    "dal controllo automatico» indica che il filtro automatico ha rimosso o sostituito una parte "
+    "della risposta dell'assistente, o tutta la risposta, prima che arrivasse allo studente. "
+    "Il testo originale non viene conservato."
+)
 #: shipped strings (``vektra_assess.llm.shipped``, Italian), handed in by the composition root:
 #: this package may not import ``vektra_assess.llm`` (import-linter). A test pins them equal.
-REPLACED = "[risposta sostituita dal sistema]"
+REPLACED = "[risposta filtrata dal controllo automatico]"
 BR009_TEMPLATE = (
     "Voto registrato: {grade} (letto il {date}). Il voto NON è stato modificato da questa "
-    "discussione; decide l'orale"
+    "discussione; decide il docente"
 )
 INTERRUPTED = "[risposta interrotta]"
 FLAGGED = "segnalato dallo studente"
+#: FEAT-034: the thumbs on a reply and the student turn that carries a thumbs-down reason
+CONTESTED = "contestata dallo studente: motivo al turno {no}"
+LIKED = "utile secondo lo studente"
+CONTESTS = "Contestazione della risposta del turno {no}"
 NOT_AVAILABLE = "non disponibile"
 
 
@@ -129,6 +147,7 @@ class TranscriptDoc:
     contests_heading: str = "PUNTI CONTESTATI"
     contests_label: str = "Riepilogo generato dall'assistente"
     contests_empty: str = "Nessun punto contestato registrato."
+    markers_legend: str = MARKERS_LEGEND
     tex_label: str = "formula in formato TeX"
 
 
@@ -139,7 +158,12 @@ class TurnRecord:
     kind: str
     text: str
     at: datetime
-    flagged: bool = False
+    #: FEAT-034: the reply's rating, "up" or "down" (a REQ-103 flag); None when not rated
+    rating: str | None = None
+    #: a "down" given with its reason: the student turn that carries the reason
+    reason_turn: int | None = None
+    #: a student turn that IS a thumbs-down reason: the reply it contests
+    contests_turn: int | None = None
     marks: tuple[str, ...] = ()
     contests: tuple[tuple[str, str], ...] = ()  # (label, status)
     lang: str | None = None
@@ -244,8 +268,14 @@ def _markers(t: TurnRecord) -> tuple[str, ...]:
         label = MARK_LABELS.get(code, MARK_OTHER)
         if label not in out:
             out.append(label)
-    if t.flagged:
-        out.append(FLAGGED)
+    if t.contests_turn is not None:
+        out.append(CONTESTS.format(no=t.contests_turn))
+    if t.rating == "down":
+        out.append(
+            CONTESTED.format(no=t.reason_turn) if t.reason_turn is not None else FLAGGED
+        )
+    elif t.rating == "up":
+        out.append(LIKED)
     return tuple(out)
 
 

@@ -83,7 +83,7 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         # any noun phrase with its article: "era una traduzione facile", "hai sbagliato una
         # traduzione facile" (PR #230 review). Not "un modo facile per ...", a hint, nor a
         # comparison ("più facile" has no noun before it here)
-        r"(?:^|\s)(?:una?|un['\u2019]|uno|il|la|lo|l['\u2019]|i|le|gli) ?\w+ "
+        r"(?:^|\s)(?:una?|un['\u2019]|uno|il|la|lo|l['\u2019]|i|le|gli) ?(?!più\b|meno\b)\w+ "
         r"(?:(?:molto|davvero|proprio|abbastanza|piuttosto) )?facil[ei]\b(?! per\b)",
         # the task nouns "facile" belittles (PR #230 review: "una prova facile" was missed)
         r"\b(?:domand[ae]|esercizi[o]?|rispost[ae]|compit[oi]|consegn[ae]|quesit[oi]|passaggi[o]?|"

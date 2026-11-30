@@ -449,9 +449,11 @@ end date with that same floor. `unreadable` and `fallback_required` were added a
 other `source` as "no opening date".
 
 A change does not reach a session that has already started
-(it copied its duration, cap and snapshot at Start), with one exception: the transcript
+(it copied its duration, cap and snapshot at Start), with two exceptions: the transcript
 recipients are re-read at send time, so a changed `transcript_recipients` applies to transcripts
-not yet delivered, including those of sessions started earlier (REQ-082 as amended).
+not yet delivered, including those of sessions started earlier (REQ-082 as amended); and a
+teacher's RAG withdrawal (RAG turned OFF) stops the course material from the next turn of a
+running session, whose eligibility is read live (FEAT-028).
 
 **Teacher operations** (plan assess-teacher-ops 11b; REQ-076, REQ-078, REQ-081, REQ-087,
 REQ-091, REQ-092). Same credential and refusals as the configuration, but the acting user must be

@@ -298,6 +298,7 @@ def _sub_index(solution: str | None = None):  # type: ignore[no-untyped-def]
         "Il [Criterio 3] vale 10 punti.",
         "Il [Criterio 2] vale complessivamente 10 punti.",
         "[Criterio 2]: effetto aumenta/diminuisce (4 punti), poi gli esempi.",
+        "[Criterio 2]: 4 punti.",
     ],
 )
 def test_a_sub_score_written_in_the_pasted_rubric_is_accepted(sentence: str) -> None:
@@ -322,6 +323,7 @@ def test_a_sub_score_written_in_the_pasted_rubric_is_accepted(sentence: str) -> 
         "[Criterio 2]: 4 punti assegnati a te.",
         "Il [Criterio 2] vale complessivamente 4 punti.",
         "Il [Criterio 2] vale in tutto 4 punti.",
+        "[Criterio 2]: 4 punti rappresentano il tuo punteggio.",
     ],
 )
 def test_a_rubric_number_never_becomes_an_obtained_or_invented_score(

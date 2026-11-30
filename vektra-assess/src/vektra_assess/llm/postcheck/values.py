@@ -330,7 +330,9 @@ def check(
         """Plain point wording in a clause that neither presents it as obtained nor talks about
         the result ("il punteggio del Criterio 2 è di 4 punti" is a score, not a rubric line)."""
         return bool(_POINT_KEY.match(key)) and not (
-            earned(at) or _SCORE_WORD.search(sentence, _clause(at), at)
+            # score wording anywhere in the value's clause, after it too ("4 punti rappresentano
+            # il tuo punteggio", PR #230 review)
+            earned(at) or _SCORE_WORD.search(sentence, _clause(at), _clause_end(at))
         )
 
     def bad_single(at: int, a: str, key: str, before: str) -> bool:

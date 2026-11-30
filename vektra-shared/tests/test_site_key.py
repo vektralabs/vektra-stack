@@ -32,6 +32,10 @@ from vektra_shared.site_key import lms_site_key
         ("https://user:pw@host", "https://host"),
         ("http://user:pw@H:80/x/", "http://h/x"),
         ("ftp://h", None),
+        # an IPv6 host keeps its brackets: these two are different authorities
+        ("https://[2001:db8::1:8080]", "https://[2001:db8::1:8080]"),
+        ("https://[2001:db8::1]:8080", "https://[2001:db8::1]:8080"),
+        ("https://[2001:DB8::1]:443/m/", "https://[2001:db8::1]/m"),
     ],
 )
 def test_the_site_key_is_the_normalised_root_url(

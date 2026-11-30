@@ -36,6 +36,23 @@ _DETERMINER = re.compile(
 )
 
 
+_SHIELD = "\ue000"  # a private-use character: never in model text, no digit, no word
+_MATERIAL_TAG = re.compile(r"\[Materiale\b[^\[\]]*\]", re.IGNORECASE)
+
+
+def shield_material(sentence: str) -> tuple[str, tuple[str, ...]]:
+    """Hide every ``[Materiale: …]`` tag behind a placeholder, so a check that is not about
+    citations (the value check) never reads a module title as a grade (PR #231 review: a
+    module titled ``Scala 30/30``). ``unshield`` puts them back, in order."""
+    tags = tuple(m.group(0) for m in _MATERIAL_TAG.finditer(sentence))
+    return _MATERIAL_TAG.sub(_SHIELD, sentence), tags
+
+
+def unshield(text: str, tags: tuple[str, ...]) -> str:
+    it = iter(tags)
+    return re.sub(_SHIELD, lambda _m: next(it, ""), text)
+
+
 def _norm(title: str) -> str:
     return " ".join(title.split()).casefold()
 

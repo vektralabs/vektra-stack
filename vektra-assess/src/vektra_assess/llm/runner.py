@@ -21,7 +21,7 @@ import asyncio
 import contextlib
 import hashlib
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -389,9 +389,14 @@ class DiscussionTurnRunner:
             return Retrieval((), searched=False, reason=reason)
         assert self._retriever is not None  # rag_ready above
         try:
-            got = await self._retriever.retrieve(
-                read.namespace, query, read.modules, read.lms_site
+            got = await _until_stop(
+                self._retriever.retrieve(
+                    read.namespace, query, read.modules, read.lms_site
+                ),
+                stop,
             )
+            if got is None:  # the turn's stop won: the search is cancelled, no material
+                got = Retrieval((), searched=False, reason="stopped")
         except (
             Exception
         ) as exc:  # the store or the embedder failed: no material, never a guess
@@ -1180,6 +1185,30 @@ async def _cancel(task: asyncio.Future[Any]) -> None:
     task.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await task
+
+
+async def _until_stop[T](aw: Awaitable[T], stop: asyncio.Event | None) -> T | None:
+    """Await ``aw``, or give up as soon as ``stop`` is set: the pending work is cancelled and
+    None returned. Without a stop event this is a plain await."""
+    if stop is None:
+        return await aw
+    if stop.is_set():
+        if asyncio.iscoroutine(aw):
+            aw.close()  # never started: nothing to cancel
+        return None
+    task = asyncio.ensure_future(aw)
+    stopper = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        await _cancel(task)
+        raise
+    finally:
+        stopper.cancel()
+    if task.done():
+        return task.result()
+    await _cancel(task)
+    return None
 
 
 async def _close(it: AsyncIterator[CompletionChunk]) -> None:

@@ -21,7 +21,7 @@ def lms_site_key(base_url: str | None) -> str | None:
     Normalised as:
     ``scheme://host[:port][/path]``, scheme and host lowercased, a default port (80 / 443)
     dropped, no trailing ``/``, no query, no fragment, and any userinfo (``user:pw@``)
-    removed. None when it is not an absolute http(s) URL with a host: the site is then not
+    removed, an IPv6 host kept in brackets (``https://[2001:db8::1]:8080``). None when it is not an absolute http(s) URL with a host: the site is then not
     usable for course material (no fallback)."""
     if not base_url:
         return None
@@ -34,5 +34,7 @@ def lms_site_key(base_url: str | None) -> str | None:
     host = (parts.hostname or "").lower()
     if scheme not in _DEFAULT_PORTS or not host:
         return None  # only http(s), with a host: anything else is not a usable site
+    if ":" in host:
+        host = f"[{host}]"  # an IPv6 literal keeps its brackets, or its port would blur into it
     netloc = host if port in (None, _DEFAULT_PORTS[scheme]) else f"{host}:{port}"
     return f"{scheme}://{netloc}{parts.path.rstrip('/')}"

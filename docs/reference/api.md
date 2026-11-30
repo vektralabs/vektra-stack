@@ -415,8 +415,10 @@ the last read with its time). The last one is an LMS-fact refusal: a refresh
 is queued and, when it is the only kind of error, `retry_after_s` is set. The attestation is
 recorded (`rag_attested_at`, and the actor) when RAG turns ON, kept while it stays ON and cleared
 when RAG turns OFF; both `rag_enabled` and the attestation are audited old/new
-(`assess_teacher_config_changed`, `reason_code` `rag_enabled` / `rag_attested`). A change applies
-to sessions not yet started: a session keeps the RAG setting it started with.
+(`assess_teacher_config_changed`, `reason_code` `rag_enabled` / `rag_attested`). Turning RAG ON
+applies to sessions not yet started: a running session never gains course material. Turning it
+OFF (the teacher's withdrawal) also reaches running sessions: their next turn reads the
+eligibility live and gets no material.
 
 `details.fields` items: `{"field", "code"}` plus the rule's bounds: `range` (`"5-120"`,
 `"0-20000"`, `"1-20000"`, `"1-3"`), `allowed_domains`, `index` (the recipient's position, never

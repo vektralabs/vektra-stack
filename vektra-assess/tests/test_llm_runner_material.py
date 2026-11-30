@@ -209,10 +209,9 @@ async def test_each_turn_reads_the_eligibility_again() -> None:
 async def test_part_b_retrieves_nothing() -> None:
     reader, store = Reader(READABLE), FilteringStore(CHUNKS)
     r, _llm, _a, _t = _runner(reader, store, "Orientamento breve.")
-    try:
-        await r.run_part_b(_bundle())
-    except Exception:
-        pass  # the Part B checks may reject this text; only the absence of calls matters
+    await r.run_part_b(
+        _bundle()
+    )  # must complete: a failure would hide the no-call check
     assert reader.calls == [] and store.calls == []
 
 
@@ -347,3 +346,52 @@ async def test_the_turn_stop_reaches_the_eligibility_wait() -> None:
     async for _ in r.run_stream(_bundle(), _turn(), stop):
         pass
     assert reader.stops == [stop]
+
+
+async def test_the_turn_stop_cancels_a_search_that_hangs() -> None:
+    """PR #231 review: the deadline firing during the search ends the turn at once, the
+    pending search is cancelled and the turn is audited without material."""
+    import asyncio
+
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    class Hanging(FilteringStore):
+        async def search(self, *a: Any, **k: Any) -> Any:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    r, _llm, audit, _t = _runner(Reader(READABLE), Hanging([]), "Ecco.")
+    stop = asyncio.Event()
+
+    async def drain() -> None:
+        async for _ in r.run_stream(_bundle(), _turn(), stop):
+            pass
+
+    task = asyncio.ensure_future(drain())
+    await asyncio.wait_for(started.wait(), 2)
+    stop.set()
+    await asyncio.wait_for(task, 2)  # before the fix: hangs until the search returns
+    assert cancelled.is_set()
+    assert (
+        "assess_material_unavailable",
+        {"turn_index": 1, "reason_code": "stopped"},
+    ) in audit.rows
+
+
+async def test_a_ratio_in_a_module_title_is_not_read_as_a_grade() -> None:
+    """PR #231 review: in a sentence with grade context, the value check used to replace the
+    ratio inside a valid ``[Materiale: …]`` title, and the citation then failed its lookup."""
+    read = EligibilityRead(
+        True,
+        namespace="psico-prova",
+        modules=(EligibleModule(1, "Scala 30/30"),),
+        lms_site=SITE_KEY,
+    )
+    reply = "Il punteggio ottenuto si interpreta come in [Materiale: Scala 30/30]."
+    r, _llm, _audit, _t = _runner(Reader(read), FilteringStore(CHUNKS), reply)
+    result = await r.run(_bundle(), _turn())
+    assert "[Materiale: Scala 30/30]" in result.text

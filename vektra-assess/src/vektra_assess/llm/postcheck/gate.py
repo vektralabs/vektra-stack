@@ -161,10 +161,16 @@ class SentenceGate:
             # any other category (tone, person, teacher intent) has nothing to do with the grade:
             # the sentence is removed, marked and audited, and no grade notice stands in for it
             return out
-        v = values.check(text, self._values, self.shipped.missing["value_unverified"])
+        # a module title inside [Materiale: …] is never read as a grade value
+        shielded, tags = citations.shield_material(text)
+        v = values.check(
+            shielded, self._values, self.shipped.missing["value_unverified"]
+        )
         if v.replaced:
             self._mark(MARK_VALUES, v.replaced)
-        c = citations.check(v.text, self._labels, self.material_titles)
+        c = citations.check(
+            citations.unshield(v.text, tags), self._labels, self.material_titles
+        )
         if c.removed:
             self._mark(MARK_CITATIONS, c.removed)
         q = feedback_quote.check(

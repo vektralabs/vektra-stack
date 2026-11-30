@@ -129,8 +129,25 @@ class ApiEligibilityReader:
         self, session_id: UUID, site_id: UUID, stop: asyncio.Event | None = None
     ) -> EligibilityRead:
         """The eligibility of one turn; ``stop`` (the turn's own cancellation: the client went
-        away or the reply's cut deadline passed) ends the wait at the next poll."""
+        away or the reply's cut deadline passed) ends the wait at the next poll.
+
+        The whole read is bounded (PR #231 review): the poll loop ends itself at ``timeout_s``,
+        and a database await that stalls past that (a pool acquire, a slow statement) is cut
+        one poll interval later, with the same ``timeout`` outcome."""
         started = self._clock()
+        try:
+            async with asyncio.timeout(self._timeout_s + POLL_MAX_S):
+                return await self._read(session_id, site_id, stop, started)
+        except TimeoutError:
+            return self._done(TIMEOUT, started, EligibilityRead(False, reason=TIMEOUT))
+
+    async def _read(
+        self,
+        session_id: UUID,
+        site_id: UUID,
+        stop: asyncio.Event | None,
+        started: float,
+    ) -> EligibilityRead:
         rid = uuid4()
         engine = self._engine_now()
         site_key: str | None = None

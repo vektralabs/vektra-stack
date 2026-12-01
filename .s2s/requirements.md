@@ -707,7 +707,7 @@ Modular open-source platform for Retrieval-Augmented Generation (RAG) with speci
   - "Materiale del corso: usato / non usato"; AI disclosure; limits; privacy summary + link;
   - the enrolment-dependency statement (REQ-093); the previous-sessions line for N > 1;
   - D2 (SHOULD): each file's status predicted from metadata, plus "Se un file importante non può
-    essere letto, potrai discuterne all'orale".
+    essere letto, potrai discuterne con il docente".
   Dismissing consumes nothing. Pre-flight shows "Preparazione della discussione…", announced
   once.
 
@@ -1443,7 +1443,7 @@ Modular open-source platform for Retrieval-Augmented Generation (RAG) with speci
   (b) Tags [Domanda n], [Criterio n], [Valutazione complessiva], [Consegna p.X]; [Materiale:
       <titolo>] only with RAG ON for chunks in that turn's QueryTrace.
   (c) Teacher feedback is quoted VERBATIM as "Commento del docente". Inference is labelled "La
-      mia lettura (da verificare all'orale)". No attribution of intent beyond the written
+      mia lettura (da verificare con il docente)" (FEAT-035, 2026-12-01: the oral is never named). No attribution of intent beyond the written
       feedback.
   (d) Fixed phrases for missing data.
   (e) Output handling in the widget: bot output containing HTML, markdown images or external

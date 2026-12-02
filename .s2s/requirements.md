@@ -1637,6 +1637,80 @@ Modular open-source platform for Retrieval-Augmented Generation (RAG) with speci
 - **Related**: REQ-074, REQ-085
 
 
+### Proactive course tutor (FEAT-038)
+
+Source: product owner idea after the F1 demo (2026-11-20), scope agreed 2026-12-02. It brings a
+minimal version of EX-018 into scope. The course tutor is the vektra-learn chatbot widget; the
+"LMS adapter" is the LMS plugin that embeds it (for Moodle, block_vektra). Vektra never reads the
+LMS for this feature: the adapter sends what is needed, and nothing in vektra-learn names an LMS.
+
+#### REQ-104: Study suggestion from the student's own quiz results
+- **Priority**: should
+- **Description**:
+
+  When a student opens the course tutor in a course where suggestions are enabled, the LMS adapter
+  collects the questions the student got wrong or partly wrong in that course's finished, graded
+  quiz attempts (REQ-105 sets what may be collected). If there is at least one, the widget asks
+  Vektra for a suggestion in the background and, when it is ready, shows a lightbulb. Opening it
+  shows ONE short suggestion (about 80 words or less, in the course language) that names what to
+  review and cites the course material it comes from, with the tutor's usual citations (REQ-055).
+  The student can open it, ignore it, or hide it; hidden stays hidden for that course in that
+  browser.
+
+  Per request the adapter sends, for at most 10 questions (most recent attempts first): the quiz
+  name and the question text as plain text. Nothing else: no grade, mark, score, correct answer,
+  feedback, student response or student name.
+
+  Vektra searches the course namespace with the tutor's own retrieval and visibility rules and
+  writes the suggestion from the retrieved material only. No relevant material (REQ-066), a
+  timeout or any error means no lightbulb: the student sees no error, the widget works as before.
+
+  Enabling takes two switches, both OFF by default: an operator flag in Vektra and a per-course
+  setting chosen by the teacher in the adapter.
+
+- **Acceptance Criteria**:
+  - [ ] With either switch OFF, no suggestion request is made and no lightbulb appears
+  - [ ] With no wrong question available, no request is made
+  - [ ] The widget is usable before the suggestion arrives; opening time is unchanged
+  - [ ] Every citation in a suggestion refers to a chunk retrieved for that request
+  - [ ] No relevant material, a timeout or an error -> no lightbulb and no student-visible error
+  - [ ] The request schema rejects any field beyond quiz name and question text
+- **Related**: REQ-055, REQ-066, REQ-105, REQ-106, BR-017, NFR-024, EX-018, OQ-036
+
+#### REQ-105: Only what the student can already see
+- **Priority**: must
+- **Description**:
+
+  The adapter reads the results AS THE STUDENT, with the student's own permissions and the quiz
+  review options in force at that moment, never with a service account. A question is collected
+  only if the student can see right now that it was wrong or partly wrong (for Moodle, the
+  "whether correct" review option for the attempt's current review period). Unfinished or
+  ungraded attempts, and questions whose outcome is hidden, are skipped. The correct answer and
+  the feedback are never collected, even when the student could see them.
+
+- **Acceptance Criteria**:
+  - [ ] A quiz whose outcome is hidden by its review options yields 0 collected questions
+  - [ ] Canary: a quiz's correct-answer and feedback strings never appear in the request bytes
+  - [ ] An ungraded essay question is never collected
+- **Related**: REQ-104, BR-011
+
+#### REQ-106: Nothing stored about the student
+- **Priority**: must
+- **Description**:
+
+  Neither the question texts received nor the suggestion produced are stored: no conversation row,
+  no QueryTrace text, no log line with content, no server-side cache keyed by student. Vektra keeps
+  only content-free counters per course: suggestions produced, none found, failed, and the thumbs
+  up / thumbs down the students give to a suggestion (no student identifier, no suggestion text).
+  The adapter may keep the last suggestion in the student's own LMS session to avoid asking again
+  (NFR-024); it ends with the session.
+
+- **Acceptance Criteria**:
+  - [ ] After a batch of requests with canary question texts, a scan of the database, the logs and the traces finds 0 occurrences
+  - [ ] A rating is stored with course and time only
+- **Related**: REQ-104, NFR-007, OQ-036
+
+
 ## 3. Business Rules
 
 ### BR-001: Error taxonomy: four categories
@@ -1884,6 +1958,17 @@ full name until OQ-020.
 - [ ] File name matches the pattern; 0 occurrences of the student's full name
 
 **Related**: REQ-074, REQ-088, REQ-093, NFR-016, OQ-020
+
+
+#### BR-017: A study suggestion never talks about the grade
+A suggestion names topics and course material to review. It never states, estimates or comments
+on a grade, mark, score or pass/fail; never predicts exams; never gives the correct answer; never
+judges the student. Tone as in the assessment discussion: supportive, no "facile" or "banale".
+
+**Acceptance Criteria**:
+- [ ] On the suggestion evaluation set, 0 suggestions mention a grade, a score, an exam outcome or a correct answer (automatic check plus human review)
+
+**Related**: REQ-104, BR-009
 
 
 ## 4. Non-Functional Requirements
@@ -2172,6 +2257,19 @@ The full NFR-022 suite runs per provider and model before enabling it for discus
   - [ ] Cloud-provider runs contain 0 real or pseudonymised student records
 
 
+#### NFR-024: Study suggestion time and load
+- **Priority**: should
+
+On the reference configuration the lightbulb appears within 15 s (P95) of the widget opening. A
+student gets at most one suggestion per course per LMS session: the adapter keeps it in that
+session (REQ-106) and does not ask again. Suggestion requests never delay a tutor query.
+
+- **Acceptance Criteria**:
+  - [ ] P95 time to lightbulb <= 15 s in the load test
+  - [ ] Reopening the widget in the same session makes no new request
+  - [ ] Tutor query latency with suggestions ON stays within NFR-001
+
+
 ## 5. Out of Scope
 
 - **EX-001**: CLI deferred to Phase 2 - Dedicated CLI tool (vektra-cli or similar) is explicitly out of scope for Phase 1. CLI becomes a candidate when SDK users (secondary audience) become a priority.
@@ -2194,12 +2292,13 @@ The full NFR-022 suite runs per provider and model before enabling it for discus
 - **EX-015**: Assignment team submissions in v1 - Discussion cannot be enabled on assignments with team submission in v1 (product-owner decision on OQ-024; fail closed). Moodle activity group mode does NOT count as team submission.
 - **EX-016**: Student-chosen attempt in v1 - The student cannot choose which attempt to discuss; the backend selects it (BR-012). Withdrawn by UX, TL and BA in round 2.
 - **EX-017**: Any change to grades, feedback or rubric data - The bot and Vektra never write grades, feedback or rubric data; the oral exam decides (fixed in the brief).
-- **EX-018**: Proactive returning-student assistant - Deferred: it depends on retrieving student grades and activities from Moodle, which has not been built.
+- **EX-018**: Proactive returning-student assistant - Deferred: it depends on retrieving student grades and activities from Moodle, which has not been built. *(Amended 2026-12-02: a minimal version is in scope as REQ-104..REQ-106; the rest stays out, see EX-024.)*
 - **EX-019**: Full peak capacity (~200 truly parallel sessions) and cloud LLM offload - v1 enforces a configurable admission limit (REQ-071). Capacity for the full peak and cloud/Bedrock offload are a later phase.
 - **EX-020**: Programming exams with code execution - Executing or evaluating submitted code requires a sandbox and a stronger model; later phase.
 - **EX-021**: In-session regenerate, edit, delete, upload, rating, model or language picker (v1) - Not offered in v1 and absent from the API. They would let a student fish for a favourable wording or a leak, would break transcript integrity and determinism, and would add attack surface and load (6/6).
 - **EX-022**: OCR and image, audio or video understanding (v1) - Scanned PDFs, images in submissions or quiz questions, and media are not interpreted in v1. They are disclosed as unreadable and referred to the oral exam. Monitor the share of unreadable files in the pilot, since this is equity-relevant (6/6).
 - **EX-023**: Assignments graded with a marking guide (v1) - Marking-guide grading is not supported in v1: enabling is refused (REQ-077, BR-014). Rubric, simple direct and scale grading are supported. Marking-guide readability through web services can be added to a later OQ-025-type spike.
+- **EX-024**: Study suggestions beyond quizzes (FEAT-038 v1) - Not in the first version: assignments and other activities, trends across time or courses, notifications outside the widget (email, push), a teacher view of individual suggestions, any memory of past suggestions. Each needs its own data-protection review (OQ-036).
 
 
 ## 6. Open Questions (Deferred)
@@ -2224,7 +2323,7 @@ The full NFR-022 suite runs per provider and model before enabling it for discus
 - **OQ-026**: Reference on-prem model and hardware for latency, capacity and quality targets - All six participants flagged that no reference model or hardware is specified. The latency, admission K and quality targets (Italian contest dialogue, citation-tag reliability, oracle rate) depend on it, so they stay pilot-validated until it is fixed. Product and operator decision, measured in the OQ-025 concurrency spike. It may show that a stronger model, or cloud offload (EX-019), is needed for quality, not only for capacity. *Human input required; non-blocking for the specification.*
 - **OQ-027**: Owner and schedule for the evaluation suite (NFR-022/NFR-023) - Resourcing item, not a specification defect (QA, PM). Someone must own building the labelled sets, the human labels, the judge calibration and seeded-violation recall, and their maintenance per model and provider. Effort about 2-3 weeks (TL). Without an owner, NFR-023 blocks every model activation, or gets bypassed. It must start as pilot preparation, in parallel with the DPO decision on real data (OQ-020). Human decision (project lead). *Human input required; non-blocking for the specification.*
 - **Note (file limits)**: the 10 MB/file, 10 files default in REQ-101 was a facilitator tie-break of a 3-3 panel split (20 MB/10 vs 10 MB/5); operator-configurable, pilot-validated.
-
+- **OQ-036**: Legal basis and transparency notice for study suggestions (FEAT-038) - Reading a student's quiz results to suggest what to review is processing of personal data. The DPO confirms the legal basis and the text of the notice shown to students before the operator flag is turned on in production. *Human input required; non-blocking for development, blocking for production enabling.*
 
 ---
 *Generated by Spec2Ship /s2s:specs*
@@ -2234,3 +2333,4 @@ The full NFR-022 suite runs per provider and model before enabling it for discus
 *Consistency review: 2026-02-06 (OQ-015 resolved, OQ-013 partial, REQ-056/057 edge cases clarified, EX-014 ref added)*
 *Artifacts: 60 functional requirements, 13 NFRs, 5 business rules, 14 exclusions (7 resolved in Phase 2), 7 open questions (4 resolved)*
 *Feature merge: 2026-11-01, session 20261101-091559-specs-assessment-discussion-chatbot (assessment discussion chatbot): REQ-067..REQ-103, BR-006..BR-016, NFR-014..NFR-023, EX-015..EX-023, OQ-020..OQ-027*
+*Feature addition: 2026-12-02, FEAT-038 proactive course tutor (product owner, scope agreed with the user): REQ-104..REQ-106, BR-017, NFR-024, EX-024, OQ-036, EX-018 amended*

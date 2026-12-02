@@ -24,7 +24,7 @@
 
 ### FEAT-031: "criteri di valutazione" instead of "rubrica" in every Italian text
 
-**Status**: in_progress (Vektra side completed 2026-11-26; plugin labels open) | **Priority**: medium | **Created**: 2026-11-26
+**Status**: completed (Vektra side 2026-11-26; plugin labels in vektra-moodle-discuss #23, merged 2026-11-30) | **Priority**: medium | **Created**: 2026-11-26 | **Completed**: 2026-11-30
 **Origin**: product owner feedback after the F1 demo (2026-11-20). Branch `fix/assess-call-feedback` (from `feat/assess-rag-exclusion`) for the Vektra side.
 
 **Context**: "rubrica" is not the word the teachers use; the product owner asked for "criteri di valutazione" in what students and teachers read.
@@ -45,7 +45,7 @@
 
 ### FEAT-032: course-material search on by default in the activity form
 
-**Status**: planned | **Priority**: medium | **Created**: 2026-11-26
+**Status**: completed (vektra-moodle-discuss #21/#23, merged 2026-11-30; checked live on F1 2026-11-29) | **Priority**: medium | **Created**: 2026-11-26 | **Completed**: 2026-11-30
 **Origin**: product owner feedback after the F1 demo (2026-11-20). Plugin repo (vektra-moodle-discuss), no change in this repo.
 
 **Context**: FEAT-028 made course-material retrieval opt-in. The product owner wants it on by default when a teacher creates the activity.
@@ -160,7 +160,7 @@ Removals that leave no inline text in the chat (citations, lexicon removals, rep
 
 ### FEAT-036: the teacher opens a transcript in a new browser tab
 
-**Status**: planned | **Priority**: low | **Created**: 2026-11-26
+**Status**: completed (vektra-moodle-discuss #23, merged 2026-11-30; checked live on F1 2026-11-29) | **Priority**: low | **Created**: 2026-11-26 | **Completed**: 2026-11-30
 **Origin**: product owner feedback after the F1 demo (2026-11-20). Plugin repo (vektra-moodle-discuss), no change in this repo.
 
 **Context**: on the teacher page a transcript replaces the page; the teacher wants to keep the session list open.
@@ -174,7 +174,7 @@ Removals that leave no inline text in the chat (citations, lexicon removals, rep
 
 ### FEAT-037: edit or delete the pasted rubric in its own textarea
 
-**Status**: planned | **Priority**: medium | **Created**: 2026-11-26
+**Status**: completed (vektra-moodle-discuss #23, merged 2026-11-30; checked live on F1 2026-11-29) | **Priority**: medium | **Created**: 2026-11-26 | **Completed**: 2026-11-30
 **Origin**: product owner feedback after the F1 demo (2026-11-20). Plugin repo (vektra-moodle-discuss), no change in this repo.
 
 **Context**: today a stored rubric can only be replaced as a whole ("sostituisci"). The teacher wants to change a line or clear it in the textarea itself.
@@ -189,10 +189,10 @@ Removals that leave no inline text in the chat (citations, lexicon removals, rep
 
 ---
 
-### FEAT-038: IDEA, a proactive main tutor that reads existing quiz results
+### FEAT-038: proactive course tutor: a study suggestion from the student's own quiz results
 
-**Status**: draft | **Priority**: low | **Created**: 2026-11-26
-**Origin**: product owner idea after the F1 demo (2026-11-20). Needs specification; not planned.
+**Status**: in_progress (specified 2026-12-02: REQ-104..REQ-106, BR-017, NFR-024, EX-024, OQ-036; design ADR-0034; plan `20261202-120000-learn-study-suggestions`, branch `feat/learn-proactive-tutor`) | **Priority**: medium | **Created**: 2026-11-26
+**Origin**: product owner idea after the F1 demo (2026-11-20). Scope agreed with the user on 2026-12-02: the LMS adapter reads the student's own quiz results as the student and sends only quiz name and question text of the questions the student can see were wrong; Vektra answers statelessly with one short suggestion and stores nothing about the student. Production enabling waits for OQ-036 (DPO).
 
 **Idea**: the main course tutor (vektra-learn) reads the student's existing quiz results at request time, builds no persistent student profile (GDPR: nothing stored beyond the request), works in the background and offers a short "lightbulb" suggestion (for example a topic to review) the student can open or ignore.
 

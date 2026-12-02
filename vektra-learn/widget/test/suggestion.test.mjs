@@ -26,6 +26,7 @@ test("a suggestion from the adapter is passed through", async () => {
     text: "Ripassa Bandura [1].",
     sources: [{ n: 1, document_name: "slide.pdf" }],
     ratingRef: "ref",
+    showSources: true,
   });
   assert.equal(calls[0].init.method, "POST");
   assert.equal(calls[0].init.credentials, "same-origin");
@@ -43,6 +44,13 @@ for (const [name, fetchImpl] of [
     assert.equal(await fetchSuggestion("/s", { fetchImpl }), null);
   });
 }
+
+test("the server's show_sources hint is passed through", async () => {
+  const fetchImpl = async () =>
+    json(200, { suggestion: "x [1]", sources: [{ n: 1 }], show_sources: false });
+  const s = await fetchSuggestion("/s", { fetchImpl });
+  assert.equal(s.showSources, false);
+});
 
 test("hide is remembered per course, and blocked storage breaks nothing", () => {
   const store = new Map();

@@ -185,7 +185,10 @@ function _clearStored(courseId) {
       suggestionAsked = true;
       fetchSuggestion(suggestionUrl).then((s) => {
         if (!s) return;
-        ui.showSuggestion(s, {
+        // FEAT-014, as for the tutor's answers: data-show-sources > server hint
+        const showSources =
+          clientShowSourcesOverride !== null ? clientShowSourcesOverride : s.showSources;
+        ui.showSuggestion({ text: s.text, sources: showSources ? s.sources : [] }, {
           onRate: s.ratingRef
             ? (rating) => client.rateSuggestion(s.ratingRef, rating)
             : null,

@@ -41,14 +41,23 @@ The widget, on open, calls a new adapter endpoint (Moodle: `blocks/vektra/sugges
 session and sesskey checked, like the existing token refresh). The adapter collects the items and
 calls Vektra **from the server**:
 
-`POST /api/v1/learn/suggestions`, `Authorization: Bearer <dashboard token>` (the same token the
-widget uses for `/learn/query`; namespace and course come from the token, as for `/learn/query`).
+`POST /api/v1/learn/suggestions`, with the student's dashboard token (the same token the widget
+uses for `/learn/query`; namespace and course come from it, as for `/learn/query`) and the
+adapter's API key (see the amendment below).
 
 Body: `{"language": "it", "items": [{"quiz": "...", "text": "..."}]}`, at most 10 items, bounded
 lengths, `extra="forbid"`.
 
 Response: `{"suggestion": "..." | null, "sources": [...], "rating_ref": "..."}`. `null` means no
 lightbulb (nothing relevant, flag off, error); the adapter passes it to the widget unchanged.
+
+**Amended 2026-12-02 (code review):** the dashboard token alone would let a student call the
+route from the page (the widget holds that token) with arbitrary text, one LLM call per request,
+and mint unlimited rating references. The route therefore requires TWO credentials:
+`Authorization: Bearer <adapter API key>` (`query` scope, which the browser never holds) and
+`X-Vektra-Learn-Token: <student dashboard token>` (course binding). The response also carries
+`show_sources` (FEAT-014, resolved as for the tutor). Timeouts nest: Vektra <= 25 s, adapter
+30 s, widget 35 s. Chunks hidden from students (FEAT-026) are dropped before the prompt.
 
 Why server to server: the question texts never travel through the browser, and the adapter can
 keep the answer in the student's LMS session (NFR-024) without Vektra storing anything. Why the

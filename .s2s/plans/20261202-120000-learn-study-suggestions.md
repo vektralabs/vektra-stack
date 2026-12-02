@@ -64,7 +64,7 @@ widget shows a lightbulb; the student can open, hide or rate it.
 ### M4. Quality and docs
 - [ ] Suggestion evaluation set (synthetic quiz questions from the F1 demo course): 0 BR-017 violations, citations only from retrieved chunks; report in `.local/` (no real data)
 - [x] `docs/reference/api.md` (two routes), learn widget README (new attribute), CHANGELOG
-- [ ] `/code-review` on the diff, fix, full test suite green
+- [x] `/code-review` on the diff (high: 8 findings, all fixed: hidden sources, prompt budget, show_sources, lightbulb after new chat, adapter key, wording regex, nested timeouts, archived names), full test suite green
 
 ### M5. End to end on F1 (after the adapter part)
 - [ ] F1: flag on, block setting on in the demo course, a student with a graded quiz -> lightbulb with material citation
@@ -98,7 +98,8 @@ never passed.
 Adapter contract (ADR-0034 D2) for the vektra-moodle session: widget attribute
 `data-suggestion-url`; adapter endpoint (session + sesskey); reads attempts as the student under
 current review options; sends `{"language", "items": [{"quiz", "text"}]}` with the dashboard token
-to `POST /api/v1/learn/suggestions`; caches the response in the student's session; teacher block
+to `POST /api/v1/learn/suggestions` (amended after review: adapter API key as Bearer, student token in
+`X-Vektra-Learn-Token`; adapter timeout 30 s); caches the response in the student's session; teacher block
 setting "Suggerimenti di studio" (default off); privacy provider text updated.
 
 ## Notes

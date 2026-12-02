@@ -1563,7 +1563,7 @@ Returns `204` on success and `404 ERR-LEARN-005` when the conversation does not 
 
 One study suggestion from the quiz questions a student got wrong (FEAT-038, REQ-104..REQ-106, ADR-0034). Called **server to server by the LMS adapter**, never by the browser: the adapter reads the student's own results as the student, under the review options in force, and sends only what the student can see was wrong.
 
-**Auth**: JWT dashboard token (the student's, as for `/learn/query`). The namespace is resolved as for `/learn/query`.
+**Auth**: two credentials. `Authorization: Bearer <API key>` of the LMS adapter (`query` scope, `admin` satisfies it): the browser never holds one, so a student cannot call this route from the page with arbitrary text. `X-Vektra-Learn-Token: <dashboard token>` of the student: it binds the request to one course; missing or invalid is `401 ERR-LEARN-003`. The namespace is resolved as for `/learn/query` (the enrollment when `VEKTRA_LEARN_REQUIRE_ENROLLMENT` is true, else the token's `namespace` or `course_id`).
 
 **Request**: `extra="forbid"` at every level; any other field is `422`.
 
@@ -1589,11 +1589,16 @@ One study suggestion from the quiz questions a student got wrong (FEAT-038, REQ-
 {
   "suggestion": "Ripassa l'apprendimento per osservazione nelle slide su Bandura [1].",
   "sources": [{"n": 1, "chunk_id": "...", "doc_id": "...", "document_name": "slide-04.pdf", "snippet": "..."}],
-  "rating_ref": "eyJj..."
+  "rating_ref": "eyJj...",
+  "show_sources": true
 }
 ```
 
+`show_sources` is the FEAT-014 hint resolved for the namespace as for the tutor's answers (namespace config > `VEKTRA_LEARN_SHOW_SOURCES`; `false` when it cannot be read); the widget's `data-show-sources` overrides it. Sources are never chunks hidden from students (FEAT-026): those are dropped before the prompt.
+
 `suggestion` is `null` (no lightbulb, never an error) when `VEKTRA_LEARN_SUGGESTIONS_ENABLED` is off (no retrieval, no LLM call), enrollment is required and missing, nothing relevant is retrieved, the model answers that nothing helps, the answer fails the wording check (BR-017: grade, score, outcome prediction, correct answer, judgement), cites nothing or cites a chunk not retrieved for this request, or the time budget (`VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S`) runs out. Citations are renumbered `1..k` in order of first use, so `[k]` is `sources[k-1]`.
+
+**Prompt budget**: at most 4 chunks of 1500 characters, 10 questions of 600 characters, and an answer of 300 tokens, so a small-context local model fits.
 
 **Retrieval**: the query pipeline's own `retrieve()` (`ContextRetriever`): same safeguards, filters and namespace as the tutor, no conversation history, no trace, no turn.
 

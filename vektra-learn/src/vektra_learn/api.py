@@ -22,6 +22,7 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
+    Header,
     HTTPException,
     Query,
     Request,
@@ -1140,12 +1141,17 @@ async def _suggestion_document_names(chunks: Any) -> dict[str, str]:
         async with factory() as sess:
             rows = await sess.execute(
                 _text(
-                    "SELECT id, filename FROM source_documents "
-                    "WHERE id = ANY(CAST(:ids AS uuid[])) AND deleted_at IS NULL"
+                    "SELECT id, filename, deleted_at FROM source_documents "
+                    "WHERE id = ANY(CAST(:ids AS uuid[]))"
                 ),
                 {"ids": ids},
             )
-            return {str(r[0]): str(r[1]) for r in rows.all()}
+            # as the tutor's sources (FEAT-012): a soft-deleted document still answers from
+            # the index, so it is named, with the "(archived)" suffix (REQ-057)
+            return {
+                str(r[0]): f"{r[1]} (archived)" if r[2] is not None else str(r[1])
+                for r in rows.all()
+            }
     except Exception:
         return {}
 
@@ -1178,17 +1184,48 @@ def _token_course(token_payload: dict[str, Any]) -> str:
     return str(course_id)
 
 
+async def _student_token_header(
+    request: Request,
+    x_vektra_learn_token: str | None = Header(None),
+) -> dict[str, Any]:
+    """The student's dashboard token, sent by the LMS adapter in ``X-Vektra-Learn-Token`` next
+    to its own API key (ADR-0034 D2): it binds the request to one course, as for the tutor."""
+    if not x_vektra_learn_token:
+        err = ErrorResponse(
+            category=ErrorCategory.PERMANENT,
+            code=ERR_LEARN_003,
+            message="Student dashboard token is missing (X-Vektra-Learn-Token).",
+            remediation="The LMS adapter sends the student's dashboard token in X-Vektra-Learn-Token.",
+        )
+        raise HTTPException(status_code=http_status_for(err), detail=err.to_envelope())
+    try:
+        return await _get_service(request).validate_token(x_vektra_learn_token)
+    except jwt.InvalidTokenError as exc:
+        err = ErrorResponse(
+            category=ErrorCategory.PERMANENT,
+            code=ERR_LEARN_003,
+            message=f"Invalid or expired dashboard token: {exc}",
+            remediation="Request a new dashboard token via POST /api/v1/learn/tokens.",
+        )
+        raise HTTPException(
+            status_code=http_status_for(err), detail=err.to_envelope()
+        ) from exc
+
+
 @router.post("/suggestions", response_model=SuggestionResponse)
 async def study_suggestion(
     req: SuggestionRequest,
     request: Request,
-    token_payload: dict[str, Any] = Depends(_validate_dashboard_token),
+    _key: ApiKeyInfo = Depends(require_scope("query")),
+    token_payload: dict[str, Any] = Depends(_student_token_header),
     service: LearnService = Depends(_get_service),
     session: AsyncSession = Depends(_get_session),
 ) -> SuggestionResponse:
     """One study suggestion from the questions a student got wrong (FEAT-038, REQ-104).
 
-    Called server to server by the LMS adapter with the student's dashboard token. The namespace
+    Server to server only: the LMS adapter authenticates with its API key (``query`` scope; the
+    browser never holds one) and sends the student's dashboard token in ``X-Vektra-Learn-Token``,
+    so a student cannot call it with arbitrary text from the page. The namespace
     is resolved as for ``/learn/query`` (the enrollment when it is required, else the token). The
     token's subject serves that lookup only: it is not logged or stored, and neither are the
     question texts or the suggestion (REQ-106). ``suggestion`` is
@@ -1240,10 +1277,21 @@ async def study_suggestion(
     )
     if result.outcome != "produced":
         return _NO_SUGGESTION
+    # FEAT-014: the same source visibility as the tutor's answers in this namespace
+    show_sources = bool(getattr(state, "learn_show_sources_default", True))
+    factory = getattr(state, "db_session_factory", None)
+    if factory is not None:
+        try:
+            show_sources = await resolve_show_sources(
+                namespace, factory, default_value=show_sources
+            )
+        except Exception:
+            show_sources = False  # unknown: hide rather than show what may be hidden
     return SuggestionResponse(
         suggestion=result.text,
         sources=list(result.sources),
         rating_ref=issue_rating_ref(str(state.learn_suggestions_secret), course_id),
+        show_sources=show_sources,
     )
 
 

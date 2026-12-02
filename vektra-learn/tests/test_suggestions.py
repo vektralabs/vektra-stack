@@ -16,6 +16,7 @@ from structlog.testing import capture_logs
 
 from vektra_learn import api as learn_api
 from vektra_learn.suggestions import (
+    MAX_ANSWER_TOKENS,
     MAX_ITEMS,
     RATING_TTL_S,
     ReplayGuard,
@@ -114,12 +115,14 @@ def test_retrieval_question_is_bounded() -> None:
     "text",
     [
         "Hai preso 18/30 [1].",
-        "Ti mancano 3 punti [1].",
+        "Hai fatto 3 punti su 5 [1].",
+        "Hai 7 su 10 [1].",
+        "La risposta corretta e' B [1].",
         "Il tuo voto [1].",
         "Con un ripasso passerai l'esame [1].",
         "La risposta corretta è B [1].",
         "Era facile [1].",
-        "Your score was 60% [1].",
+        "Your score was low [1].",
         "The correct answer is B [1].",
     ],
 )
@@ -129,10 +132,16 @@ def test_the_wording_check_refuses_grades_predictions_answers_and_judgements(
     assert not wording_ok(text)
 
 
-def test_the_wording_check_accepts_a_plain_suggestion() -> None:
-    assert wording_ok(
-        "Ripassa l'apprendimento per osservazione nelle slide su Bandura [1]."
-    )
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ripassa l'apprendimento per osservazione nelle slide su Bandura [1].",
+        "Ripassa i 3 punti chiave della slide 4/12 [1].",
+        "Il 60% dei casi descritti nel capitolo 2 [1] riguarda il rinforzo.",
+    ],
+)
+def test_the_wording_check_accepts_plain_study_advice(text: str) -> None:
+    assert wording_ok(text)
 
 
 def test_citations_must_exist_and_be_in_range() -> None:
@@ -170,7 +179,7 @@ async def test_a_suggestion_cites_only_the_retrieved_chunks() -> None:
         ([_chunk()], "NESSUNO", "none"),
         ([_chunk()], "Ripassa Bandura.", "failed"),  # no citation
         ([_chunk()], "Ripassa Bandura [4].", "failed"),  # not retrieved
-        ([_chunk()], "Hai preso 3 punti, ripassa [1].", "failed"),
+        ([_chunk()], "Hai preso 3 punti su 5, ripassa [1].", "failed"),
         ([_chunk()], "x [1] " + "y" * 2000, "failed"),
     ],
 )
@@ -248,6 +257,18 @@ def test_the_replay_guard_accepts_a_nonce_once_until_it_expires() -> None:
 # ---------------------------------------------------------------------------
 
 
+class _KeyStore:
+    """The adapter's key has ``query``; anything else (a student's JWT) is unknown."""
+
+    keys = {"adapter-key": ["query"], "ingest-key": ["ingest"]}
+
+    async def lookup_by_token(self, token: str) -> Any:
+        from vektra_shared.auth import ApiKeyInfo
+
+        scopes = self.keys.get(token)
+        return None if scopes is None else ApiKeyInfo(key_id=uuid4(), scopes=scopes)
+
+
 def _app(
     *,
     enabled: bool = True,
@@ -264,6 +285,7 @@ def _app(
         "namespace": "ns1",
     }
     app.dependency_overrides[learn_api._validate_dashboard_token] = lambda: payload
+    app.dependency_overrides[learn_api._student_token_header] = lambda: payload
     app.dependency_overrides[learn_api._get_service] = lambda: MagicMock()
 
     async def _session():  # type: ignore[no-untyped-def]
@@ -276,6 +298,7 @@ def _app(
         if retriever is not None
         else _Retriever([_chunk()]),
         "llm": llm if llm is not None else _llm(CANARY_A),
+        "key_store": _KeyStore(),
     }
     registry.get = lambda cat, _name="default": slots[cat]
     st = app.state
@@ -289,9 +312,15 @@ def _app(
     return app, payload
 
 
-async def _post(app: FastAPI, path: str, body: dict[str, Any]) -> Any:
+async def _post(
+    app: FastAPI, path: str, body: dict[str, Any], bearer: str = "adapter-key"
+) -> Any:
+    headers = {
+        "Authorization": f"Bearer {bearer}",
+        "X-Vektra-Learn-Token": "student-jwt",
+    }
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
-        return await c.post(path, json=body)
+        return await c.post(path, json=body, headers=headers)
 
 
 BODY = {"language": "it", "items": [{"quiz": "Quiz 2", "text": CANARY_Q}]}
@@ -313,7 +342,7 @@ async def test_with_the_flag_off_nothing_is_retrieved_or_asked() -> None:
     retriever, llm = _Retriever([_chunk()]), _llm(CANARY_A)
     app, _ = _app(enabled=False, retriever=retriever, llm=llm)
     r = await _post(app, "/api/v1/learn/suggestions", BODY)
-    assert r.json() == {"suggestion": None, "sources": [], "rating_ref": None}
+    assert r.json()["suggestion"] is None and r.json()["sources"] == []
     assert retriever.calls == []
     llm.complete.assert_not_awaited()
 
@@ -388,3 +417,89 @@ async def test_a_rating_is_refused_when_the_feature_is_off() -> None:
         app, "/api/v1/learn/suggestions/rating", {"rating_ref": ref, "rating": "up"}
     )
     assert r.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("bearer", "status"), [("student-jwt", 401), ("ingest-key", 403)]
+)
+async def test_only_the_adapter_key_may_ask_for_a_suggestion(
+    bearer: str, status: int
+) -> None:
+    """ADR-0034 D2: the browser holds the student's token, never an API key, so a student
+    cannot send arbitrary text from the page."""
+    llm = _llm(CANARY_A)
+    app, _ = _app(llm=llm)
+    r = await _post(app, "/api/v1/learn/suggestions", BODY, bearer=bearer)
+    assert r.status_code == status
+    llm.complete.assert_not_awaited()
+
+
+async def test_the_student_token_header_is_required() -> None:
+    app, _ = _app()
+    del app.dependency_overrides[learn_api._student_token_header]
+    app.state.learn_service = MagicMock()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.post(
+            "/api/v1/learn/suggestions",
+            json=BODY,
+            headers={"Authorization": "Bearer adapter-key"},
+        )
+    assert r.status_code == 401
+    assert r.json()["error"]["code"] == "ERR-LEARN-003"
+
+
+async def test_hidden_material_is_never_offered_or_cited() -> None:
+    """FEAT-026: a chunk hidden from students is dropped before the prompt."""
+    hidden = SearchResult(
+        chunk_id="h",
+        score=0.95,
+        text_snippet="SOLUZIONI riservate",
+        document_id=uuid4(),
+        metadata={"hidden_from_students": True},
+    )
+    visible = _chunk()
+    llm = _llm("Ripassa [1].")
+    out = await make_suggestion(
+        _req(),
+        namespace="ns",
+        retriever=_Retriever([hidden, visible]),
+        llm=llm,
+        model="m",
+        names=_no_names,
+    )
+    assert [s["chunk_id"] for s in out.sources] == [visible.chunk_id]
+    prompt = llm.complete.await_args.args[0][1].content
+    assert "SOLUZIONI riservate" not in prompt
+    only_hidden = await make_suggestion(
+        _req(),
+        namespace="ns",
+        retriever=_Retriever([hidden]),
+        llm=_llm("x [1]"),
+        model="m",
+        names=_no_names,
+    )
+    assert only_hidden.outcome == "none"
+
+
+async def test_the_prompt_is_bounded_and_the_answer_has_a_token_budget() -> None:
+    llm = _llm(CANARY_A)
+    await make_suggestion(
+        _req("q" * 4000, n=MAX_ITEMS),
+        namespace="ns",
+        retriever=_Retriever([_chunk("m" * 20000) for _ in range(8)]),
+        llm=llm,
+        model="m",
+        names=_no_names,
+    )
+    messages = llm.complete.await_args.args[0]
+    assert sum(len(m.content) for m in messages) < 15000
+    assert llm.complete.await_args.kwargs["max_tokens"] == MAX_ANSWER_TOKENS
+
+
+async def test_the_source_visibility_follows_the_tutor_default() -> None:
+    """FEAT-014: with sources hidden for the tutor, the suggestion says so too."""
+    app, _ = _app()
+    app.state.learn_show_sources_default = False
+    r = await _post(app, "/api/v1/learn/suggestions", BODY)
+    assert r.json()["suggestion"] == CANARY_A
+    assert r.json()["show_sources"] is False

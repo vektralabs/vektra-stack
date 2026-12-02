@@ -582,6 +582,11 @@ export class ChatUI {
   }
 
   _openSuggestion() {
+    // "New chat", a deleted history or a restored conversation empties the list: the old
+    // bubble is gone, so draw it again rather than scroll to a detached element
+    if (this._suggestionEl && !this._suggestionEl.isConnected) {
+      this._suggestionEl = null;
+    }
     if (this._suggestionEl) {
       this._scrollToMessageTop(this._suggestionEl);
       return;
@@ -837,7 +842,8 @@ export class ChatUI {
     for (const [i, src] of sources.entries()) {
       const item = document.createElement("div");
       item.className = "vektra-chat-source-item";
-      const score = typeof src.score === "number" ? src.score.toFixed(2) : "?";
+      // a study suggestion's sources carry no score (FEAT-038): show the label alone
+      const score = typeof src.score === "number" ? src.score.toFixed(2) : null;
       const label = src.document_name || src.chunk_id || this._lang.sourceFallback;
       const rawSnippet = typeof src.snippet === "string" ? src.snippet.trim() : "";
       const maxLen = 120;
@@ -851,7 +857,7 @@ export class ChatUI {
 
       const text = document.createElement("span");
       text.className = "vektra-chat-source-text";
-      text.textContent = `${label} (${score})`;
+      text.textContent = score === null ? label : `${label} (${score})`;
       item.appendChild(text);
 
       if (snippet) {

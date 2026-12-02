@@ -590,8 +590,8 @@ class VektraSettings(BaseSettings):
         20.0,
         alias="VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S",
         gt=0,
-        le=120,
-        description="Time budget of one suggestion (retrieval and LLM). Past it the answer is null.",
+        le=25,
+        description="Time budget of one suggestion (retrieval and LLM), at most 25 s: the LMS adapter waits 30 s and the widget 35 s, so a slower answer would be produced and never shown. Past it the answer is null.",
     )
 
     # Observability / retention

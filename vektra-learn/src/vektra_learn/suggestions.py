@@ -28,7 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vektra_shared.protocols import ContextRetriever, LLMProvider
-from vektra_shared.types import Message, QueryRequest, SearchResult
+from vektra_shared.types import Message, QueryRequest, SearchResult, is_hidden_source
 
 log = structlog.get_logger(__name__)
 
@@ -45,6 +45,13 @@ SNIPPET_CHARS = 200
 MAX_SUGGESTION_CHARS = 1200
 #: lifetime of a rating reference
 RATING_TTL_S = 24 * 3600
+#: per-chunk cap of the material in the prompt (parent expansion can make a chunk a whole parent):
+#: 4 chunks x 1500 characters + 10 questions keep the prompt well inside a 4k-token context
+MAX_CHUNK_CHARS = 1500
+#: per-question cap in the prompt
+MAX_PROMPT_QUESTION_CHARS = 600
+#: answer budget: ~80 words with citations
+MAX_ANSWER_TOKENS = 300
 
 Outcome = Literal["produced", "none", "failed"]
 
@@ -73,6 +80,8 @@ class SuggestionResponse(BaseModel):
     suggestion: str | None
     sources: list[dict[str, Any]] = Field(default_factory=list)
     rating_ref: str | None = None
+    #: FEAT-014 hint, resolved as for the tutor's answers: whether the widget shows the sources
+    show_sources: bool = True
 
 
 class RatingRequest(BaseModel):
@@ -127,9 +136,13 @@ def build_messages(
     language: str, items: Sequence[SuggestionItem], chunks: Sequence[SearchResult]
 ) -> list[Message]:
     material = "\n\n".join(
-        f"[{n}] {' '.join(c.text_snippet.split())}" for n, c in enumerate(chunks, 1)
+        f"[{n}] {' '.join(c.text_snippet.split())[:MAX_CHUNK_CHARS]}"
+        for n, c in enumerate(chunks, 1)
     )
-    questions = "\n".join(f"- ({i.quiz}) {' '.join(i.text.split())}" for i in items)
+    questions = "\n".join(
+        f"- ({i.quiz}) {' '.join(i.text.split())[:MAX_PROMPT_QUESTION_CHARS]}"
+        for i in items
+    )
     user = (
         "<<<MATERIALE / MATERIAL\n"
         f"{material}\n>>>\n\n"
@@ -149,12 +162,14 @@ def build_messages(
 _FORBIDDEN = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
-        # a number with a grade unit: "18/30", "3 punti", "60%", "2 su 5"
-        r"\d+(?:[.,]\d+)?\s*(?:/\s*\d+|punt[io]\b|points?\b|%|su\s+\d+|out\s+of\s+\d+)",
-        r"\b(?:vot[oi]|punteggi[oi]|grades?|scores?|marks?)\b",
+        # a mark on a grading scale: "18/30", "7/10", "18 su 30", "18 out of 30", "3 punti su 5"
+        r"\b\d+(?:[.,]\d+)?\s*(?:/|su|out\s+of)\s*(?:10|30|100)\b",
+        r"\b\d+(?:[.,]\d+)?\s*(?:punt[io]|points?)\s+(?:su|out\s+of)\b",
+        r"\b(?:vot[oi]|punteggi[oi]|grades?|scores?)\b",
         r"\b(?:promoss[oa]|bocciat[oa]|insufficient[ei]|sufficient[ei]|pass(?:ed|ing)?\s+the|fail(?:ed|ing)?\s+the)\b",
         r"\b(?:prenderai|passerai|supererai|you\s+will\s+(?:pass|fail|get))\b",
-        r"\b(?:risposta\s+(?:giusta|corretta)\s+(?:è|era|e')|correct\s+answer\s+(?:is|was))\b",
+        # "è", "era" and the keyboard spelling "e'" (an apostrophe ends no word: no \b after it)
+        r"\b(?:risposta\s+(?:giusta|corretta)\s+(?:è|era|e')|correct\s+answer\s+(?:is|was))(?=\s|$|[.,;:])",
         r"\b(?:facile|banale|easy|trivial)\b",
     )
 )
@@ -298,15 +313,22 @@ async def make_suggestion(
             QueryRequest(
                 question=retrieval_question(req.items),
                 namespace=namespace,
-                top_k=TOP_K,
+                # twice the citable count: hidden chunks are dropped below
+                top_k=TOP_K * 2,
                 grounding_mode="strict",
             )
         )
-    )[:TOP_K]
+    )
+    # FEAT-026: material hidden from students is never offered, cited or listed: a suggestion
+    # says where to review, and a student cannot review what they cannot see
+    chunks = [c for c in chunks if not is_hidden_source(c.metadata)][:TOP_K]
     if not chunks:
         return Suggestion("none")
     result = await llm.complete(
-        build_messages(req.language, req.items, chunks), model=model, temperature=0.2
+        build_messages(req.language, req.items, chunks),
+        model=model,
+        temperature=0.2,
+        max_tokens=MAX_ANSWER_TOKENS,
     )
     answer = (result.content or "").strip()
     if not answer or answer.strip(" .").upper() in _NONE_WORDS:

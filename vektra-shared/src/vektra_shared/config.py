@@ -576,6 +576,23 @@ class VektraSettings(BaseSettings):
         alias="VEKTRA_LEARN_SHOW_SOURCES",
         description="Default visibility of the source-citations section in the widget (FEAT-014). Per-namespace override via namespaces.config.show_sources.",
     )
+    learn_suggestions_enabled: bool = Field(
+        False,
+        alias="VEKTRA_LEARN_SUGGESTIONS_ENABLED",
+        description="Study suggestions in the course tutor (FEAT-038). Off: the suggestion route answers null without calling the LLM. Turn on in production only after the data-protection review (OQ-036).",
+    )
+    learn_suggestions_secret: str | None = Field(
+        None,
+        alias="VEKTRA_LEARN_SUGGESTIONS_SECRET",
+        description="HMAC secret (at least 32 characters) that signs the identity-free rating reference of a suggestion. Required when suggestions are enabled.",
+    )
+    learn_suggestions_timeout_s: float = Field(
+        20.0,
+        alias="VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S",
+        gt=0,
+        le=120,
+        description="Time budget of one suggestion (retrieval and LLM). Past it the answer is null.",
+    )
 
     # Observability / retention
     audit_retention_days: int = Field(90, alias="VEKTRA_AUDIT_RETENTION_DAYS")
@@ -634,6 +651,18 @@ class VektraSettings(BaseSettings):
                 f"prompt_grounding_mode must be 'strict' or 'hybrid', got '{v}'"
             )
         return v
+
+    @model_validator(mode="after")
+    def validate_learn_suggestions_secret(self) -> VektraSettings:
+        if (
+            self.learn_suggestions_enabled
+            and len(self.learn_suggestions_secret or "") < 32
+        ):
+            raise ValueError(
+                "VEKTRA_LEARN_SUGGESTIONS_SECRET (at least 32 characters) is required when "
+                "VEKTRA_LEARN_SUGGESTIONS_ENABLED is true"
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_eval_mode_not_production(self) -> VektraSettings:

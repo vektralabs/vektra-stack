@@ -387,33 +387,16 @@ class SimpleQueryPipeline:
             )
             return False
 
-    async def execute(
+    async def _retrieve_filtered(
         self,
         query: QueryRequest,
-    ) -> tuple[QueryResponse, QueryTrace]:
-        """Execute the full RAG pipeline, returning response + trace."""
-        t_total = time.monotonic()
-        response_id = uuid4()
-        steps: list[StepTrace] = []
+        steps: list[StepTrace],
+    ) -> tuple[list[SearchResult], bool, bool]:
+        """Steps 1-3 and the post-retrieval safeguard, shared by ``execute`` and ``retrieve``.
 
-        # Pre-query safeguard (ARCH-049)
-        if await self._run_pre_query_safeguard(query, steps):
-            trace = QueryTrace(
-                response_id=response_id,
-                steps=steps,
-                total_duration_ms=_elapsed_ms(t_total),
-                chunks_retrieved=[],
-                llm_model=self._llm_config.provider,
-                prompt_version=self._renderer.prompt_version,
-                created_at=datetime.now(UTC),
-            )
-            return QueryResponse(
-                response_id=response_id,
-                answer=None,
-                sources=[],
-                conversation_id=query.conversation_id,
-            ), trace
-
+        Returns (filtered_results, no_relevant_context, safeguard_blocked). Reads the vector store
+        and the safeguard only: nothing is written.
+        """
         # Step 1: Embed query
         t0 = time.monotonic()
         dense = await self._embedding.embed_query(query.question)
@@ -502,6 +485,59 @@ class SimpleQueryPipeline:
         # Recheck: post_retrieval safeguard may have filtered all chunks
         if not no_relevant_context and not filtered:
             no_relevant_context = True
+        return filtered, no_relevant_context, safeguard_blocked
+
+    async def retrieve(self, query: QueryRequest) -> list[SearchResult]:
+        """The chunks ``execute`` would ground an answer on, with no LLM call and no write.
+
+        Same pre-query safeguard, search, retrieval filter and post-retrieval safeguard as
+        ``execute``; conversation history is not read and no trace or turn is stored
+        (FEAT-038, REQ-106). A blocked query or no relevant context gives an empty list.
+        """
+        steps: list[StepTrace] = []
+        if await self._run_pre_query_safeguard(query, steps):
+            return []
+        (
+            filtered,
+            no_relevant_context,
+            safeguard_blocked,
+        ) = await self._retrieve_filtered(query, steps)
+        if safeguard_blocked or no_relevant_context:
+            return []
+        return filtered
+
+    async def execute(
+        self,
+        query: QueryRequest,
+    ) -> tuple[QueryResponse, QueryTrace]:
+        """Execute the full RAG pipeline, returning response + trace."""
+        t_total = time.monotonic()
+        response_id = uuid4()
+        steps: list[StepTrace] = []
+
+        # Pre-query safeguard (ARCH-049)
+        if await self._run_pre_query_safeguard(query, steps):
+            trace = QueryTrace(
+                response_id=response_id,
+                steps=steps,
+                total_duration_ms=_elapsed_ms(t_total),
+                chunks_retrieved=[],
+                llm_model=self._llm_config.provider,
+                prompt_version=self._renderer.prompt_version,
+                created_at=datetime.now(UTC),
+            )
+            return QueryResponse(
+                response_id=response_id,
+                answer=None,
+                sources=[],
+                conversation_id=query.conversation_id,
+            ), trace
+
+        (
+            filtered,
+            no_relevant_context,
+            safeguard_blocked,
+        ) = await self._retrieve_filtered(query, steps)
 
         # Safeguard blocked → always skip LLM
         # No relevant context → skip LLM in strict mode, continue in hybrid (FEAT-020)

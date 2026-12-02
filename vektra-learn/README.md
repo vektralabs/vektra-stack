@@ -59,6 +59,7 @@ The widget is loaded via a `<script>` tag on the host LMS page. All customizatio
 | `data-powered-by-text` | "Powered by VektraLabs" | Override the footer text (plain text only). |
 | `data-powered-by-url` | `https://vektralabs.github.io` | Override the footer link target. |
 | `data-show-sources` | (server-resolved) | Client-side override for the citations block (FEAT-014). When absent, defer to the server-resolved value. When present, the trimmed lowercase value is compared to `"false"`: only that exact string hides the section; any other value (including `"true"`) forces it visible. Resolution chain: this attr > `namespaces.config.show_sources` > `VEKTRA_LEARN_SHOW_SOURCES` env > hardcoded `true`. |
+| `data-suggestion-url` | (none) | The LMS adapter's study-suggestion endpoint (FEAT-038), same origin, `POST`. On the first open the widget asks it once in the background; a non-null suggestion shows a lightbulb in the header, with sources, thumbs up/down and "hide" (remembered per course in `localStorage`). Absent = no suggestions. The browser sends no results: the adapter reads them as the student and calls `POST /api/v1/learn/suggestions` server to server. |
 
 ### Other attributes
 

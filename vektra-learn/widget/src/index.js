@@ -20,6 +20,7 @@
  *     data-powered-by-text="Supported by University of X"
  *     data-powered-by-url="https://univ.example/help"
  *     data-show-sources="true"
+ *     data-suggestion-url="/my-app/suggestion"
  *   ></script>
  *
  * White-label attributes (all optional):
@@ -37,10 +38,15 @@
  *                            source citations section. Absent = defer to the
  *                            server-resolved value (namespace config > env
  *                            default). (FEAT-014)
+ *   data-suggestion-url    - the LMS adapter's study-suggestion endpoint
+ *                            (same origin, POST). On the first open the widget
+ *                            asks it once; a suggestion shows a lightbulb in
+ *                            the header. Absent = no suggestions. (FEAT-038)
  */
 
 import { ApiClient } from "./api-client.js";
 import { ChatUI } from "./chat-ui.js";
+import { fetchSuggestion, isHidden, markHidden } from "./suggestion.js";
 
 // Storage key for per-course conversation persistence (WI-5). Tab-scoped
 // via sessionStorage so that shared university computers don't leak a
@@ -132,6 +138,8 @@ function _clearStored(courseId) {
   const theme = scriptTag.getAttribute("data-theme") || "light";
   const language = scriptTag.getAttribute("data-language") || "en";
   const tokenRefreshUrl = scriptTag.getAttribute("data-token-refresh-url") || null;
+  // FEAT-038: the LMS adapter's study-suggestion endpoint (same origin). Absent = no lightbulb.
+  const suggestionUrl = scriptTag.getAttribute("data-suggestion-url") || null;
 
   // White-label attributes (all optional). See file header for semantics.
   const customTitle = scriptTag.getAttribute("data-title") || null;
@@ -170,7 +178,24 @@ function _clearStored(courseId) {
   async function init() {
     const client = new ApiClient(apiUrl, token, courseId, { tokenRefreshUrl });
 
+    // FEAT-038: on the first open, ask the adapter for a study suggestion in the background.
+    let suggestionAsked = false;
+    function askSuggestion() {
+      if (suggestionAsked || !suggestionUrl || isHidden(courseId)) return;
+      suggestionAsked = true;
+      fetchSuggestion(suggestionUrl).then((s) => {
+        if (!s) return;
+        ui.showSuggestion(s, {
+          onRate: s.ratingRef
+            ? (rating) => client.rateSuggestion(s.ratingRef, rating)
+            : null,
+          onHide: () => markHidden(courseId),
+        });
+      });
+    }
+
     const ui = new ChatUI({
+      onOpen: askSuggestion,
       theme,
       language,
       customTitle,

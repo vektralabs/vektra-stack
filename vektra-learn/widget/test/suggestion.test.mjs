@@ -1,0 +1,82 @@
+// Study suggestion in the widget (FEAT-038, ADR-0034): the adapter call, the "hide" preference,
+// and the rating call. Runs the real modules against a stubbed fetch and storage.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fetchSuggestion, isHidden, markHidden } from "../src/suggestion.js";
+import { ApiClient } from "../src/api-client.js";
+
+const json = (status, body) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+test("a suggestion from the adapter is passed through", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    return json(200, {
+      suggestion: "Ripassa Bandura [1].",
+      sources: [{ n: 1, document_name: "slide.pdf" }],
+      rating_ref: "ref",
+    });
+  };
+  const s = await fetchSuggestion("/blocks/vektra/suggestion.php?x=1", { fetchImpl });
+  assert.deepEqual(s, {
+    text: "Ripassa Bandura [1].",
+    sources: [{ n: 1, document_name: "slide.pdf" }],
+    ratingRef: "ref",
+  });
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.credentials, "same-origin");
+  assert.equal(calls[0].init.body, "{}"); // the browser sends no results at all
+});
+
+for (const [name, fetchImpl] of [
+  ["a null suggestion", async () => json(200, { suggestion: null, sources: [] })],
+  ["an empty suggestion", async () => json(200, { suggestion: "  " })],
+  ["an HTTP error", async () => json(500, { suggestion: "x" })],
+  ["a network error", async () => { throw new TypeError("offline"); }],
+  ["a body that is not JSON", async () => new Response("<html>", { status: 200 })],
+]) {
+  test(`${name} means no lightbulb and no error`, async () => {
+    assert.equal(await fetchSuggestion("/s", { fetchImpl }), null);
+  });
+}
+
+test("hide is remembered per course, and blocked storage breaks nothing", () => {
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+  };
+  assert.equal(isHidden("C1", storage), false);
+  markHidden("C1", storage);
+  assert.equal(isHidden("C1", storage), true);
+  assert.equal(isHidden("C2", storage), false);
+  const blocked = {
+    getItem: () => { throw new Error("denied"); },
+    setItem: () => { throw new Error("denied"); },
+  };
+  assert.equal(isHidden("C1", blocked), false);
+  assert.doesNotThrow(() => markHidden("C1", blocked));
+});
+
+test("a rating goes to Vektra with the dashboard token, once", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  };
+  const client = new ApiClient("https://vektra.test/", "tok", "C1");
+  assert.equal(await client.rateSuggestion("ref", "up"), true);
+  assert.equal(calls[0].url, "https://vektra.test/api/v1/learn/suggestions/rating");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer tok");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { rating_ref: "ref", rating: "up" });
+});
+
+test("a refused rating reports false", async () => {
+  globalThis.fetch = async () => json(400, { error: { code: "ERR-LEARN-009" } });
+  const client = new ApiClient("https://vektra.test", "tok", "C1");
+  assert.equal(await client.rateSuggestion("ref", "down"), false);
+});

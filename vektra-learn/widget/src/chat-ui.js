@@ -31,6 +31,12 @@ const I18N = {
     scrollTop: "Back to the start of this answer",
     enlarge: "Enlarge panel",
     shrink: "Restore panel size",
+    suggestion: "Study suggestion",
+    suggestionReady: "A study suggestion is available",
+    suggestionHide: "Hide suggestions",
+    suggestionUp: "Useful",
+    suggestionDown: "Not useful",
+    suggestionThanks: "Thank you",
   },
   it: {
     title: "Assistente del corso",
@@ -56,6 +62,12 @@ const I18N = {
     scrollTop: "Torna all'inizio della risposta",
     enlarge: "Ingrandisci pannello",
     shrink: "Ripristina dimensione pannello",
+    suggestion: "Suggerimento di studio",
+    suggestionReady: "È disponibile un suggerimento di studio",
+    suggestionHide: "Nascondi i suggerimenti",
+    suggestionUp: "Utile",
+    suggestionDown: "Non utile",
+    suggestionThanks: "Grazie",
   },
 };
 
@@ -201,6 +213,7 @@ export class ChatUI {
    * @param {string|null} [opts.poweredByUrl] - custom footer link target
    * @param {function} opts.onSend - callback(question: string)
    * @param {function} [opts.onNewChat] - callback invoked when "New chat" is clicked
+   * @param {function} [opts.onOpen] - callback invoked every time the panel opens
    * @param {function} [opts.onDeleteHistory] - async callback invoked when the
    *   student confirms deletion of their stored history; resolves to true on
    *   success. Omit it and the button is not rendered at all.
@@ -218,12 +231,16 @@ export class ChatUI {
     onSend,
     onNewChat = null,
     onDeleteHistory = null,
+    onOpen = null,
   }) {
     this._theme = theme;
     this._lang = I18N[language] || I18N.en;
     this._onSend = onSend;
     this._onNewChat = onNewChat;
     this._onDeleteHistory = onDeleteHistory;
+    this._onOpen = onOpen;
+    this._suggestion = null; // {text, sources, onRate, onHide} once one has arrived
+    this._suggestionEl = null; // the rendered suggestion bubble
     this._deleteArmed = false;
     this._isOpen = false;
     this._sending = false;
@@ -530,6 +547,99 @@ export class ChatUI {
       this._scrollToBottom();
     }
     this._inputEl.focus();
+    if (this._onOpen) this._onOpen();
+  }
+
+  /**
+   * Offer a study suggestion (FEAT-038): a lightbulb in the header that, when pressed, shows the
+   * suggestion as an assistant bubble with its sources, thumbs up/down and "hide". The arrival is
+   * announced politely to screen readers; nothing moves the focus.
+   * @param {{text: string, sources: Array}} suggestion
+   * @param {{onRate?: function("up"|"down"): Promise<boolean>, onHide?: function}} [handlers]
+   */
+  showSuggestion(suggestion, { onRate = null, onHide = null } = {}) {
+    if (this._suggestionBtn || !suggestion || !suggestion.text) return;
+    this._suggestion = { ...suggestion, onRate, onHide };
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "vektra-chat-suggestion";
+    btn.setAttribute("aria-label", this._lang.suggestion);
+    btn.title = this._lang.suggestion;
+    btn.textContent = "\u{1F4A1}";
+    btn.addEventListener("click", () => this._openSuggestion());
+    const actions = this._panel.querySelector(".vektra-chat-header-actions");
+    actions.insertBefore(btn, actions.firstChild);
+    this._suggestionBtn = btn;
+
+    const live = document.createElement("span");
+    live.className = "vektra-chat-sr-only";
+    live.setAttribute("aria-live", "polite");
+    this._panel.appendChild(live);
+    // set after insertion so the region announces the change
+    setTimeout(() => {
+      live.textContent = this._lang.suggestionReady;
+    }, 50);
+  }
+
+  _openSuggestion() {
+    if (this._suggestionEl) {
+      this._scrollToMessageTop(this._suggestionEl);
+      return;
+    }
+    const s = this._suggestion;
+    const { el, body } = this._createAssistantMessage(() => s.text);
+    el.classList.add("suggestion");
+    const head = document.createElement("div");
+    head.className = "vektra-chat-suggestion-title";
+    head.textContent = `\u{1F4A1} ${this._lang.suggestion}`;
+    el.insertBefore(head, body);
+    body.innerHTML = renderMarkdown(s.text);
+    this.addSources(el, s.sources);
+
+    const row = el.querySelector(":scope > .vektra-chat-msg-actions");
+    const status = row.querySelector(".vektra-chat-msg-status");
+    const rateBtns = [];
+    if (s.onRate) {
+      for (const [rating, label, icon] of [
+        ["up", this._lang.suggestionUp, "\u{1F44D}"],
+        ["down", this._lang.suggestionDown, "\u{1F44E}"],
+      ]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "vektra-chat-msg-action vektra-chat-suggestion-rate";
+        b.setAttribute("aria-label", label);
+        b.title = label;
+        b.textContent = icon;
+        b.addEventListener("click", async () => {
+          for (const x of rateBtns) x.disabled = true;
+          const ok = await s.onRate(rating);
+          if (ok) {
+            status.textContent = this._lang.suggestionThanks;
+          } else {
+            for (const x of rateBtns) x.disabled = false;
+          }
+        });
+        rateBtns.push(b);
+        row.insertBefore(b, status);
+      }
+    }
+    const hide = document.createElement("button");
+    hide.type = "button";
+    hide.className = "vektra-chat-msg-action vektra-chat-suggestion-hide";
+    hide.textContent = this._lang.suggestionHide;
+    hide.addEventListener("click", () => {
+      el.remove();
+      this._suggestionBtn?.remove();
+      this._suggestionBtn = null;
+      this._suggestionEl = null;
+      if (s.onHide) s.onHide();
+      this._inputEl.focus();
+    });
+    row.insertBefore(hide, status);
+
+    this._suggestionEl = el;
+    this._updateScrollTopButton(el);
+    this._scrollToMessageTop(el);
   }
 
   close() {

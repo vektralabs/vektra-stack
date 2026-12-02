@@ -99,6 +99,7 @@ These codes are used by specific components and are not part of the REQ-011 regi
 | ERR-LEARN-006 | vektra-learn | 403 | Conversation belongs to a different course/namespace |
 | ERR-LEARN-007 | vektra-learn | 403 | Conversation belongs to another student, or predates per-student ownership |
 | ERR-LEARN-008 | vektra-learn | 503 | Conversation ownership could not be verified (conversation store unreachable); retry |
+| ERR-LEARN-009 | vektra-learn | 400 | Study-suggestion rating reference is invalid, expired, for another course or already used (FEAT-038); a suggestion is rated once, within a day |
 | ERR-CONV-001 | vektra-core / vektra-admin | 404 | Conversation not found (core `GET`/`DELETE conversations/{id}`, admin turns) |
 | ERR-CONV-002 | vektra-core / vektra-admin | 503 | Persistent conversation store not available (starting up, or none configured) |
 | ERR-CONV-003 | vektra-admin | 501 | Configured conversation store cannot return decrypted turns (in-memory store) |

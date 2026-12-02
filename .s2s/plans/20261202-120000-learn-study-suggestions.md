@@ -4,7 +4,7 @@
 **Status**: active
 **Branch**: feat/learn-proactive-tutor
 **Created**: 2026-12-02T12:00:00Z
-**Updated**: 2026-12-02T12:00:00Z
+**Updated**: 2026-12-02T20:00:00Z
 **Approved**: 2026-12-02 (user: "procedi")
 
 ## Traceability
@@ -45,25 +45,25 @@ widget shows a lightbulb; the student can open, hide or rate it.
 - [x] BACKLOG: FEAT-038 -> in_progress; FEAT-031/032/036/037 statuses aligned with what was merged (plugin #23)
 
 ### M2. Vektra service (vektra-learn)
-- [ ] Settings: `VEKTRA_LEARN_SUGGESTIONS_ENABLED` (default false), `VEKTRA_LEARN_SUGGESTIONS_SECRET` (rating_ref HMAC; required only when enabled, startup refusal otherwise), timeout; `.env.example` and `docs/reference/configuration.md`
-- [ ] Retrieval without persistence: reuse the pipeline's pre-LLM steps (`AdvancedQueryPipeline._run_pre_llm_steps`, same filters as `/learn/query`) through a public method that writes no QueryTrace and no conversation; a test proves 0 rows in `query_traces` / `conversation_turns` after a suggestion
-- [ ] `vektra_learn/suggestions.py`: request/response schemas (`extra="forbid"`, <= 10 items, bounded `quiz`/`text`, language), prompt template (BR-017 rules, ~80 words, cite only given chunks), LLM call through the registry provider, post-check (D6), citations mapped like `/learn/query`
-- [ ] Route `POST /api/v1/learn/suggestions` (dashboard token, namespace from token as `/learn/query`; flag off -> `{"suggestion": null}` with no LLM call; any failure -> `null`, counted)
-- [ ] Logging discipline: no item text, no suggestion text, no `sub` in logs; structlog test with canaries
-- [ ] Counters: migration `0010_learn_suggestion_counters` (course_id, day, produced, none, failed, up, down); no student column
-- [ ] Rating: `rating_ref` HMAC (course, issued_at, nonce), expiry 24 h; `POST /api/v1/learn/suggestions/rating` (dashboard token, course must match), replay refused (nonce set in memory until expiry; documented as best effort across workers)
-- [ ] Unit + API tests, including: extra field rejected, flag off makes 0 LLM calls, empty retrieval -> null, post-check refuses grade wording, canary scan of DB/logs (REQ-106)
+- [x] Settings: `VEKTRA_LEARN_SUGGESTIONS_ENABLED` (default false), `VEKTRA_LEARN_SUGGESTIONS_SECRET` (rating_ref HMAC; required only when enabled, startup refusal otherwise), timeout; `.env.example` and `docs/reference/configuration.md`
+- [x] Retrieval without persistence: reuse the pipeline's pre-LLM steps (`AdvancedQueryPipeline._run_pre_llm_steps`, same filters as `/learn/query`) through a public method that writes no QueryTrace and no conversation; a test proves 0 rows in `query_traces` / `conversation_turns` after a suggestion
+- [x] `vektra_learn/suggestions.py`: request/response schemas (`extra="forbid"`, <= 10 items, bounded `quiz`/`text`, language), prompt template (BR-017 rules, ~80 words, cite only given chunks), LLM call through the registry provider, post-check (D6), citations mapped like `/learn/query`
+- [x] Route `POST /api/v1/learn/suggestions` (dashboard token, namespace from token as `/learn/query`; flag off -> `{"suggestion": null}` with no LLM call; any failure -> `null`, counted)
+- [x] Logging discipline: no item text, no suggestion text, no `sub` in logs; structlog test with canaries
+- [x] Counters: migration `0010_learn_suggestion_counters` (course_id, day, produced, none, failed, up, down); no student column
+- [x] Rating: `rating_ref` HMAC (course, issued_at, nonce), expiry 24 h; `POST /api/v1/learn/suggestions/rating` (dashboard token, course must match), replay refused (nonce set in memory until expiry; documented as best effort across workers)
+- [x] Unit + API tests, including: extra field rejected, flag off makes 0 LLM calls, empty retrieval -> null, post-check refuses grade wording, canary scan of DB/logs (REQ-106)
 
 ### M3. Widget (vektra-learn/widget, served by Vektra)
-- [ ] `data-suggestion-url` attribute (adapter endpoint, same-origin, like `data-token-refresh-url`); absent -> feature invisible
-- [ ] On open: one background call; lightbulb only on a non-null suggestion; no error UI on failure
-- [ ] Suggestion panel: text with citations (existing markdown/citation rendering), "Nascondi" (localStorage per course, try/catch), thumbs up/down -> rating route
-- [ ] Strings it/en; keyboard and screen-reader operable (aria-live polite on arrival)
-- [ ] `node --test` tests; rebuild `static/vektra-chat.js`
+- [x] `data-suggestion-url` attribute (adapter endpoint, same-origin, like `data-token-refresh-url`); absent -> feature invisible
+- [x] On open: one background call; lightbulb only on a non-null suggestion; no error UI on failure
+- [x] Suggestion panel: text with citations (existing markdown/citation rendering), "Nascondi" (localStorage per course, try/catch), thumbs up/down -> rating route
+- [x] Strings it/en; keyboard and screen-reader operable (aria-live polite on arrival)
+- [x] `node --test` tests; rebuild `static/vektra-chat.js`
 
 ### M4. Quality and docs
 - [ ] Suggestion evaluation set (synthetic quiz questions from the F1 demo course): 0 BR-017 violations, citations only from retrieved chunks; report in `.local/` (no real data)
-- [ ] `docs/reference/api.md` (two routes), learn widget README (new attribute), CHANGELOG
+- [x] `docs/reference/api.md` (two routes), learn widget README (new attribute), CHANGELOG
 - [ ] `/code-review` on the diff, fix, full test suite green
 
 ### M5. End to end on F1 (after the adapter part)
@@ -103,6 +103,10 @@ setting "Suggerimenti di studio" (default off); privacy provider text updated.
 
 ## Notes
 
-- Request to vektra-moodle (block_vektra), to send when M2 routes are merged-ready: the
-  Integration contract above, with REQ-105 canary tests on Moodle 4.3 and 5.2.
+- Request to vektra-moodle (block_vektra) SENT 2026-12-02 with the Integration contract above and
+  the REQ-105 canary tests on Moodle 4.3 and 5.2.
+- Platform revision `0010` is not implied by the assess head (assess depends on `0009`): the
+  assess integration tests now expect platform head `0010`; prod install adds `0010`.
+- Implemented beyond the first draft: citations renumbered 1..k in order of first use (the widget
+  maps `[k]` to `sources[k-1]`); namespace resolved as `/learn/query` (enrollment when required).
 - Production: operator flag stays off until OQ-036 (DPO) is answered.

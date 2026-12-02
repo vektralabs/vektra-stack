@@ -170,7 +170,7 @@ async def _restore_head(pg: Pg) -> None:
     assess branch down, any ``assess-discussion`` row is the test's, the reserved one went with
     the downgrade) or, if
     the downgrade never ran, the reserved marker is put back; then the schema returns to head."""
-    if await _revision(pg) == "0009":
+    if await _revision(pg) == "0010":
         await pg.run("super", "DELETE FROM namespaces WHERE id = 'assess-discussion'")
     else:
         await pg.run(
@@ -202,7 +202,7 @@ async def test_upgrade_refuses_a_pre_existing_namespace_and_leaves_it_untouched(
             "re-ingest its documents into a namespace with another name" in res.stderr
         )
         # nothing of the run was applied, and the user's row is exactly as it was
-        assert await _revision(pg) == "0009"
+        assert await _revision(pg) == "0010"
         assert await pg.run("super", _NS_ROW) == [("a user namespace", '{"top_k": 3}')]
         cols = await pg.run(
             "super",
@@ -239,7 +239,7 @@ async def test_downgrade_deletes_only_the_reserved_row_the_upgrade_created(
         ]
         res = _alembic(pg.super_url, "upgrade", "heads")
         assert res.returncode != 0
-        assert await _revision(pg) == "0009"
+        assert await _revision(pg) == "0010"
     finally:
         await _restore_head(pg)
     assert await pg.run("super", _NS_ROW) == [

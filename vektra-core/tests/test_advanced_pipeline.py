@@ -1295,3 +1295,43 @@ async def test_citation_ids_line_up_with_the_returned_sources():
     )
     assert 'citable="false"' in hidden_element
     assert "id=" not in hidden_element
+
+
+# ---------------------------------------------------------------------------
+# retrieve(): grounding chunks without an answer and without writes (FEAT-038)
+# ---------------------------------------------------------------------------
+
+
+async def test_retrieve_returns_chunks_without_history_llm_or_turn():
+    from vektra_shared.protocols import ContextRetriever
+
+    kept = _make_search_result(0.9, "relevant")
+    vector_store = AsyncMock()
+    vector_store.search = AsyncMock(return_value=[kept])
+    llm = MagicMock()
+    llm.complete = AsyncMock()
+    llm.count_tokens = MagicMock(return_value=10)
+    conv_store = AsyncMock()
+    pipeline = _make_pipeline(
+        vector_store=vector_store, llm=llm, conversation_store=conv_store
+    )
+    assert isinstance(pipeline, ContextRetriever)
+
+    chunks = await pipeline.retrieve(
+        QueryRequest(question="Q?", conversation_id=uuid4())
+    )
+
+    assert [c.chunk_id for c in chunks] == [kept.chunk_id]
+    llm.complete.assert_not_awaited()
+    conv_store.get_history.assert_not_awaited()
+    conv_store.add_turn.assert_not_awaited()
+
+
+async def test_retrieve_is_empty_with_no_relevant_context():
+    vector_store = AsyncMock()
+    vector_store.search = AsyncMock(return_value=[_make_search_result(0.01, "x")])
+    pipeline = _make_pipeline(
+        vector_store=vector_store,
+        pipeline_config=_make_pipeline_config(**{"VEKTRA_MIN_RELEVANCE_SCORE": 0.5}),
+    )
+    assert await pipeline.retrieve(QueryRequest(question="Q?")) == []

@@ -163,6 +163,9 @@ Three things to know before turning it on:
 | `VEKTRA_LEARN_JWT_SECRET` | str | - | JWT signing secret for dashboard tokens. Required when vektra-learn is active. Min 32 characters. |
 | `VEKTRA_LEARN_REQUIRE_ENROLLMENT` | bool | `true` | Require enrollment record for learn queries. Set to false when LMS manages enrollment externally. |
 | `VEKTRA_LEARN_SHOW_SOURCES` | bool | `true` | Default visibility of the source-citations section in the widget (FEAT-014). Per-namespace override via `PATCH /api/v1/admin/namespaces/{id}/config` > `show_sources`. Per-widget override via the `data-show-sources` script-tag attribute. The API always returns the full sources list; the flag only instructs the widget whether to render them. |
+| `VEKTRA_LEARN_SUGGESTIONS_ENABLED` | bool | `false` | Study suggestions in the course tutor (FEAT-038). Off: `POST /api/v1/learn/suggestions` answers `{"suggestion": null}` without retrieval or LLM call, and ratings are refused. **Turn on in production only after the data-protection review of OQ-036** (legal basis and notice for reading a student's quiz results). The LMS adapter has its own per-course switch, also off by default. |
+| `VEKTRA_LEARN_SUGGESTIONS_SECRET` | str | - | HMAC secret that signs a suggestion's rating reference. Required, at least 32 characters, when suggestions are enabled (startup refuses otherwise). Rotating it invalidates the references of the last 24 hours. |
+| `VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S` | float | `20` | Time budget of one suggestion, retrieval and LLM call included (0 < value <= 120). Past it the answer is `null`. |
 
 ## Assessment discussion (vektra-assess)
 

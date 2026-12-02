@@ -217,6 +217,15 @@ class QueryPipeline(Protocol):
 
 
 @runtime_checkable
+class ContextRetriever(Protocol):
+    """Optional capability of a QueryPipeline: the chunks an answer would be grounded on, with no
+    LLM answer and nothing stored (no trace, no conversation turn). Used by features that build
+    their own prompt over the namespace with the pipeline's own retrieval rules (FEAT-038)."""
+
+    async def retrieve(self, query: QueryRequest) -> list[SearchResult]: ...
+
+
+@runtime_checkable
 class SafeguardHook(Protocol):
     """Pre/post query safeguards with content modification support (ARCH-049).
 

@@ -122,6 +122,35 @@ export function buildStyles(theme) {
   align-items: center;
   gap: 4px;
 }
+/* Study suggestion (FEAT-038): the lightbulb, its bubble, and a screen-reader-only region. */
+.vektra-chat-suggestion {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 4px;
+  line-height: 1;
+}
+.vektra-chat-suggestion:focus-visible {
+  outline: 2px solid var(--vektra-primary, ${t.primary});
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.vektra-chat-msg.suggestion {
+  border-left: 3px solid var(--vektra-primary, ${t.primary});
+}
+.vektra-chat-suggestion-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.vektra-chat-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
 .vektra-chat-new,
 .vektra-chat-delete,
 .vektra-chat-enlarge,

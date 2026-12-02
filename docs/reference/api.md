@@ -1559,6 +1559,58 @@ Returns `204` on success and `404 ERR-LEARN-005` when the conversation does not 
 
 **Audit (NFR-007)**: every successful read writes a `learn_conversation_turns_read` audit row carrying `namespace`, `conversation_id`, `turn_count`, `student_id`, and `course_id`. The audit row is generated even if the upstream middleware did not set a request id.
 
+### POST /api/v1/learn/suggestions
+
+One study suggestion from the quiz questions a student got wrong (FEAT-038, REQ-104..REQ-106, ADR-0034). Called **server to server by the LMS adapter**, never by the browser: the adapter reads the student's own results as the student, under the review options in force, and sends only what the student can see was wrong.
+
+**Auth**: JWT dashboard token (the student's, as for `/learn/query`). The namespace is resolved as for `/learn/query`.
+
+**Request**: `extra="forbid"` at every level; any other field is `422`.
+
+```json
+{
+  "language": "it",
+  "items": [
+    {"quiz": "Quiz 2", "text": "Che cos'è il rinforzo vicario?"}
+  ]
+}
+```
+
+| Field | Rules |
+|---|---|
+| `language` | `it` (default) or `en` |
+| `items` | 1 to 10, most recent attempts first |
+| `items[].quiz` | quiz name, 1..255 characters |
+| `items[].text` | question text as plain text, 1..4000 characters |
+
+**Response** `200`:
+
+```json
+{
+  "suggestion": "Ripassa l'apprendimento per osservazione nelle slide su Bandura [1].",
+  "sources": [{"n": 1, "chunk_id": "...", "doc_id": "...", "document_name": "slide-04.pdf", "snippet": "..."}],
+  "rating_ref": "eyJj..."
+}
+```
+
+`suggestion` is `null` (no lightbulb, never an error) when `VEKTRA_LEARN_SUGGESTIONS_ENABLED` is off (no retrieval, no LLM call), enrollment is required and missing, nothing relevant is retrieved, the model answers that nothing helps, the answer fails the wording check (BR-017: grade, score, outcome prediction, correct answer, judgement), cites nothing or cites a chunk not retrieved for this request, or the time budget (`VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S`) runs out. Citations are renumbered `1..k` in order of first use, so `[k]` is `sources[k-1]`.
+
+**Retrieval**: the query pipeline's own `retrieve()` (`ContextRetriever`): same safeguards, filters and namespace as the tutor, no conversation history, no trace, no turn.
+
+**Stored**: nothing about the student. No question text, suggestion, token subject or conversation is stored or logged; the log line is `learn_suggestion` with `outcome` and the item count. A per-course, per-day counter row (`learn_suggestion_counters`: `produced`, `none_found`, `failed`) is incremented best effort.
+
+### POST /api/v1/learn/suggestions/rating
+
+Thumbs up / down on a suggestion, from the widget. One rating per `rating_ref`; the reference is signed (HMAC, `VEKTRA_LEARN_SUGGESTIONS_SECRET`), bound to the course and valid for 24 hours. Stored as the per-course counters `rated_up` / `rated_down` only.
+
+**Auth**: JWT dashboard token of the same course.
+
+```json
+{"rating_ref": "eyJj...", "rating": "up"}
+```
+
+Returns `204`. A reference that is invalid, expired, for another course or already used, or any rating while the feature is off, is `400 ERR-LEARN-009`. The replay guard is in memory per process: with several API workers a second rating sent to another worker within the day is not refused (best effort; the counters are an indicator, not an audit).
+
 ## Index
 
 ### POST /api/v1/search

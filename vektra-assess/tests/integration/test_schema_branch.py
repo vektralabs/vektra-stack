@@ -135,7 +135,7 @@ async def test_a_with_assess_off_the_entrypoint_creates_no_assess_object(
     url = await _database(server, "assess_off")
     out = _entrypoint(url, assess=None)
     assert "Assess is disabled" in out
-    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0009"]
+    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0010"]
     assert await _counts(url) == (0, 0, 0)
     # "false" is as off as unset
     _entrypoint(url, assess="false")
@@ -206,7 +206,7 @@ async def test_d_the_downgrade_gives_back_the_platform_schema(server: Any) -> No
     url = await _database(server, "round_trip")
     _run(url, "alembic", "upgrade", "heads")
     _run(url, "alembic", "downgrade", "assess@base")
-    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0009"]
+    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0010"]
     got, _ = await _dumps(server, url)
     assert got == want
     tables, _, functions = await _counts(url)

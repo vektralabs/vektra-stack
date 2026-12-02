@@ -46,6 +46,20 @@ from vektra_learn.service import (
     TokenRequest,
     TokenResponse,
 )
+from vektra_learn.suggestions import (
+    EMPTY as _NO_SUGGESTION,
+)
+from vektra_learn.suggestions import (
+    RatingRequest,
+    ReplayGuard,
+    SuggestionRequest,
+    SuggestionResponse,
+    bounded,
+    bump_counter,
+    issue_rating_ref,
+    make_suggestion,
+    verify_rating_ref,
+)
 from vektra_shared.audit import log_event as _audit_log_event
 from vektra_shared.auth import ApiKeyInfo, require_scope
 from vektra_shared.errors import (
@@ -57,6 +71,7 @@ from vektra_shared.errors import (
     ERR_LEARN_006,
     ERR_LEARN_007,
     ERR_LEARN_008,
+    ERR_LEARN_009,
     ErrorCategory,
     ErrorResponse,
     http_status_for,
@@ -1100,3 +1115,160 @@ async def course_query(
             )
 
     return pipeline_response_to_course_response(response, show_sources=_show_sources)
+
+
+# ---------------------------------------------------------------------------
+# Study suggestions (FEAT-038, ADR-0034)
+# ---------------------------------------------------------------------------
+
+#: the rating replay guard of this process (ADR-0034 D4: best effort across workers)
+_RATING_GUARD = ReplayGuard()
+
+
+async def _suggestion_document_names(chunks: Any) -> dict[str, str]:
+    """Filenames of the cited documents; an empty map on any failure (the citation then shows
+    no name, the suggestion is still served). Same lookup as the tutor's FEAT-012 sources."""
+    from sqlalchemy import text as _text
+
+    from vektra_shared.db import get_session_factory
+
+    ids = list({str(c.document_id) for c in chunks})
+    if not ids:
+        return {}
+    try:
+        factory = get_session_factory()
+        async with factory() as sess:
+            rows = await sess.execute(
+                _text(
+                    "SELECT id, filename FROM source_documents "
+                    "WHERE id = ANY(CAST(:ids AS uuid[])) AND deleted_at IS NULL"
+                ),
+                {"ids": ids},
+            )
+            return {str(r[0]): str(r[1]) for r in rows.all()}
+    except Exception:
+        return {}
+
+
+async def _count(request: Request, course_id: str, column: str) -> None:
+    """Best-effort content-free counter (REQ-106): a failure never changes the answer."""
+    factory = getattr(request.app.state, "db_session_factory", None)
+    if factory is None:
+        return
+    try:
+        async with factory() as sess:
+            await bump_counter(sess, course_id, column)
+            await sess.commit()
+    except Exception as exc:
+        structlog.get_logger(__name__).warning(
+            "learn_suggestion_counter_failed", reason=type(exc).__name__
+        )
+
+
+def _token_course(token_payload: dict[str, Any]) -> str:
+    course_id = token_payload.get("course_id")
+    if not course_id:
+        err = ErrorResponse(
+            category=ErrorCategory.PERMANENT,
+            code=ERR_LEARN_003,
+            message="Dashboard token is missing 'course_id' claim.",
+            remediation="Request a new dashboard token with a valid 'course_id'.",
+        )
+        raise HTTPException(status_code=http_status_for(err), detail=err.to_envelope())
+    return str(course_id)
+
+
+@router.post("/suggestions", response_model=SuggestionResponse)
+async def study_suggestion(
+    req: SuggestionRequest,
+    request: Request,
+    token_payload: dict[str, Any] = Depends(_validate_dashboard_token),
+    service: LearnService = Depends(_get_service),
+    session: AsyncSession = Depends(_get_session),
+) -> SuggestionResponse:
+    """One study suggestion from the questions a student got wrong (FEAT-038, REQ-104).
+
+    Called server to server by the LMS adapter with the student's dashboard token. The namespace
+    is resolved as for ``/learn/query`` (the enrollment when it is required, else the token). The
+    token's subject serves that lookup only: it is not logged or stored, and neither are the
+    question texts or the suggestion (REQ-106). ``suggestion`` is
+    null when the feature is off, nothing relevant is found, or anything fails.
+    """
+    course_id = _token_course(token_payload)
+    state = request.app.state
+    if not getattr(state, "learn_suggestions_enabled", False):
+        return _NO_SUGGESTION
+    if getattr(state, "learn_require_enrollment", True):
+        # as /learn/query: the enrollment names the namespace; none -> no suggestion
+        enrollments = await service.list_enrollments(
+            session,
+            course_id=course_id,
+            student_id=str(token_payload.get("sub", "")),
+            limit=1,
+        )
+        if not enrollments:
+            return _NO_SUGGESTION
+        namespace = enrollments[0].namespace
+    else:
+        namespace = str(token_payload.get("namespace") or course_id)
+    registry = getattr(state, "registry", None)
+    try:
+        retriever = registry.get("query_pipeline", "default") if registry else None
+        llm = registry.get("llm", "default") if registry else None
+    except ValueError:
+        retriever = llm = None
+    if retriever is None or llm is None:
+        await _count(request, course_id, "failed")
+        return _NO_SUGGESTION
+    result = await bounded(
+        make_suggestion(
+            req,
+            namespace=namespace,
+            retriever=retriever,
+            llm=llm,
+            model=str(getattr(state, "learn_suggestions_model", "") or ""),
+            names=_suggestion_document_names,
+        ),
+        float(getattr(state, "learn_suggestions_timeout_s", 20.0)),
+    )
+    column = {"produced": "produced", "none": "none_found"}.get(
+        result.outcome, "failed"
+    )
+    await _count(request, course_id, column)
+    structlog.get_logger(__name__).info(
+        "learn_suggestion", outcome=result.outcome, items=len(req.items)
+    )
+    if result.outcome != "produced":
+        return _NO_SUGGESTION
+    return SuggestionResponse(
+        suggestion=result.text,
+        sources=list(result.sources),
+        rating_ref=issue_rating_ref(str(state.learn_suggestions_secret), course_id),
+    )
+
+
+@router.post("/suggestions/rating", status_code=204)
+async def rate_study_suggestion(
+    req: RatingRequest,
+    request: Request,
+    token_payload: dict[str, Any] = Depends(_validate_dashboard_token),
+) -> None:
+    """Thumbs up / down on a suggestion (ADR-0034 D4): one per reference, stored as a per-course
+    counter only. A wrong, expired, other-course or already used reference is ``ERR-LEARN-009``."""
+    course_id = _token_course(token_payload)
+    state = request.app.state
+    secret = getattr(state, "learn_suggestions_secret", None)
+    checked = (
+        verify_rating_ref(str(secret), req.rating_ref, course_id)
+        if getattr(state, "learn_suggestions_enabled", False) and secret
+        else None
+    )
+    if checked is None or not _RATING_GUARD.first_use(*checked):
+        err = ErrorResponse(
+            category=ErrorCategory.PERMANENT,
+            code=ERR_LEARN_009,
+            message="Suggestion rating reference is invalid, expired or already used.",
+            remediation="Rate a suggestion once, within a day of receiving it.",
+        )
+        raise HTTPException(status_code=http_status_for(err), detail=err.to_envelope())
+    await _count(request, course_id, "rated_up" if req.rating == "up" else "rated_down")

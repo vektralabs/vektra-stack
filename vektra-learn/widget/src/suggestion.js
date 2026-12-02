@@ -1,0 +1,62 @@
+/**
+ * Study suggestion ("lampadina", FEAT-038, ADR-0034).
+ *
+ * The widget never sees the student's results: it asks the LMS adapter (same origin, the
+ * student's own LMS session) through `data-suggestion-url`; the adapter reads the quizzes as the
+ * student and calls Vektra server to server. The answer is passed through unchanged:
+ * `{suggestion: string|null, sources: [...], rating_ref: string|null}`.
+ *
+ * Any failure means "no lightbulb": no error is shown to the student.
+ */
+
+const HIDE_PREFIX = "vektra-chat-suggestion-hidden:";
+
+/**
+ * Ask the adapter for a suggestion.
+ * @param {string} url - the adapter endpoint (same origin, carries its own session check)
+ * @param {object} [opts]
+ * @param {typeof fetch} [opts.fetchImpl]
+ * @param {number} [opts.timeoutMs]
+ * @returns {Promise<{text: string, sources: Array, ratingRef: string|null}|null>}
+ */
+export async function fetchSuggestion(url, { fetchImpl = fetch, timeoutMs = 30000 } = {}) {
+  try {
+    const resp = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: "{}",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!data || typeof data.suggestion !== "string" || !data.suggestion.trim()) {
+      return null;
+    }
+    return {
+      text: data.suggestion,
+      sources: Array.isArray(data.sources) ? data.sources : [],
+      ratingRef: typeof data.rating_ref === "string" ? data.rating_ref : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the student hid the lightbulb for this course in this browser. */
+export function isHidden(courseId, storage = globalThis.localStorage) {
+  try {
+    return storage.getItem(HIDE_PREFIX + courseId) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Remember that the student hid the lightbulb for this course (best effort). */
+export function markHidden(courseId, storage = globalThis.localStorage) {
+  try {
+    storage.setItem(HIDE_PREFIX + courseId, "1");
+  } catch {
+    // storage blocked: the lightbulb comes back on the next load, nothing else breaks
+  }
+}

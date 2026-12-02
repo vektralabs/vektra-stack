@@ -149,6 +149,9 @@ ERR_LEARN_005 = "ERR-LEARN-005"  # Conversation not found (WI-1)
 ERR_LEARN_006 = "ERR-LEARN-006"  # Conversation belongs to another course (WI-1)
 ERR_LEARN_007 = "ERR-LEARN-007"  # Conversation belongs to another student (FEAT-027)
 ERR_LEARN_008 = "ERR-LEARN-008"  # Conversation ownership could not be verified
+ERR_LEARN_009 = (
+    "ERR-LEARN-009"  # Suggestion rating reference invalid, expired or used (FEAT-038)
+)
 
 # Index errors (ARCH-045, index versioning)
 ERR_INDEX_001 = "ERR-INDEX-001"  # Refused: that index version is the one being served
@@ -248,6 +251,7 @@ _CODE_STATUS_OVERRIDE: dict[str, int] = {
     ERR_LEARN_005: 404,
     ERR_LEARN_006: 403,
     ERR_LEARN_007: 403,
+    ERR_LEARN_009: 400,
     ERR_CONV_001: 404,
     ERR_CONV_003: 501,  # Not Implemented: this store cannot decrypt turns
     ERR_INDEX_001: 409,  # Conflict: the version is live, deleting it is refused

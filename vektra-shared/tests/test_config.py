@@ -233,6 +233,23 @@ class TestVektraSettings:
         with pytest.raises(ValidationError, match="min_relevance_score"):
             self._make(VEKTRA_MIN_RELEVANCE_SCORE=1.1)
 
+    def test_learn_suggestions_are_off_by_default_and_need_a_secret_when_on(
+        self,
+    ) -> None:
+        assert self._make().learn_suggestions_enabled is False
+        with pytest.raises(ValidationError, match="VEKTRA_LEARN_SUGGESTIONS_SECRET"):
+            self._make(VEKTRA_LEARN_SUGGESTIONS_ENABLED=True)
+        with pytest.raises(ValidationError, match="VEKTRA_LEARN_SUGGESTIONS_SECRET"):
+            self._make(
+                VEKTRA_LEARN_SUGGESTIONS_ENABLED=True,
+                VEKTRA_LEARN_SUGGESTIONS_SECRET="short",
+            )
+        on = self._make(
+            VEKTRA_LEARN_SUGGESTIONS_ENABLED=True,
+            VEKTRA_LEARN_SUGGESTIONS_SECRET="x" * 32,
+        )
+        assert on.learn_suggestions_enabled is True
+
     def test_grounding_mode_invalid_at_settings_level(self) -> None:
         with pytest.raises(ValidationError, match="prompt_grounding_mode"):
             self._make(VEKTRA_PROMPT_GROUNDING_MODE="invalid")

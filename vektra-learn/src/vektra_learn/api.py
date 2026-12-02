@@ -52,6 +52,7 @@ from vektra_learn.suggestions import (
     EMPTY as _NO_SUGGESTION,
 )
 from vektra_learn.suggestions import (
+    RETRIEVAL_BUDGET_SHARE,
     RatingRequest,
     ReplayGuard,
     SuggestionRequest,
@@ -1268,6 +1269,7 @@ async def study_suggestion(
     if retriever is None or llm is None:
         await _count(request, course_id, "failed")
         return _NO_SUGGESTION
+    timeout_s = float(getattr(state, "learn_suggestions_timeout_s", 20.0))
     result = await bounded(
         make_suggestion(
             req,
@@ -1276,8 +1278,9 @@ async def study_suggestion(
             llm=llm,
             model=str(getattr(state, "learn_suggestions_model", "") or ""),
             names=_suggestion_document_names,
+            retrieval_budget_s=timeout_s * RETRIEVAL_BUDGET_SHARE,
         ),
-        float(getattr(state, "learn_suggestions_timeout_s", 20.0)),
+        timeout_s,
     )
     column = {"produced": "produced", "none": "none_found"}.get(
         result.outcome, "failed"

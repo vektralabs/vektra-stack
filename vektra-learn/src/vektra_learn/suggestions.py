@@ -35,8 +35,16 @@ log = structlog.get_logger(__name__)
 MAX_ITEMS = 10
 MAX_QUIZ_CHARS = 255
 MAX_TEXT_CHARS = 4000
-#: how much of the question texts goes into the retrieval query
+#: how much of one question text goes into its retrieval query
 MAX_QUERY_CHARS = 1500
+#: the most recent questions searched one by one: a single query joining several topics is
+#: scored as irrelevant to every chunk by the reranker (F1, 2026-12-02: 10 learning questions in
+#: one query retrieved nothing, the same questions one by one found their slides)
+RETRIEVAL_ITEMS = 3
+#: share of the time budget the searches may use before the model is asked: each search runs
+#: the reranker, ~10 s on a CPU-only host (F1), so a slow host searches fewer questions instead
+#: of running out of time before the answer
+RETRIEVAL_BUDGET_SHARE = 0.4
 #: chunks the suggestion may cite
 TOP_K = 4
 #: snippet length of a cited source in the response
@@ -101,10 +109,30 @@ EMPTY = SuggestionResponse(suggestion=None)
 # ---------------------------------------------------------------------------
 
 
-def retrieval_question(items: Sequence[SuggestionItem]) -> str:
-    """The search text: the question texts, most recent first, bounded."""
-    out = " \n".join(" ".join(i.text.split()) for i in items)
-    return out[:MAX_QUERY_CHARS]
+def retrieval_questions(items: Sequence[SuggestionItem]) -> list[str]:
+    """The search texts: one per question, the most recent first, each bounded."""
+    return [" ".join(i.text.split())[:MAX_QUERY_CHARS] for i in items[:RETRIEVAL_ITEMS]]
+
+
+def merge_results(
+    per_question: Sequence[Sequence[SearchResult]], limit: int
+) -> list[SearchResult]:
+    """Round robin over the per-question rankings: each question gets its best chunk before any
+    question gets a second one. Duplicates and chunks hidden from students (FEAT-026) are
+    skipped: a suggestion says where to review, and a student cannot review what they cannot
+    see."""
+    out: list[SearchResult] = []
+    seen: set[str] = set()
+    for rank in range(max((len(r) for r in per_question), default=0)):
+        for ranking in per_question:
+            if rank >= len(ranking) or len(out) >= limit:
+                continue
+            chunk = ranking[rank]
+            if chunk.chunk_id in seen or is_hidden_source(chunk.metadata):
+                continue
+            seen.add(chunk.chunk_id)
+            out.append(chunk)
+    return out
 
 
 _RULES = {
@@ -309,24 +337,42 @@ async def make_suggestion(
     llm: LLMProvider,
     model: str,
     names: NameLookup,
+    retrieval_budget_s: float | None = None,
 ) -> Suggestion:
-    """Retrieve, ask, check. Never raises for a content reason; the caller bounds the time."""
+    """Retrieve, ask, check. Never raises for a content reason; the caller bounds the time.
+
+    The questions are searched one at a time, the most recent first, until the retrieval
+    budget is spent: the first is always searched."""
     if not isinstance(retriever, ContextRetriever):
         return Suggestion("failed")
-    chunks = list(
-        await retriever.retrieve(
+    # sequential on purpose: the reranker is CPU bound, parallel calls would only contend
+    per_question: list[list[SearchResult]] = []
+    began = time.monotonic()
+    for q in retrieval_questions(req.items):
+        if (
+            per_question
+            and retrieval_budget_s is not None
+            and time.monotonic() - began >= retrieval_budget_s
+        ):
+            break
+        started = time.monotonic()
+        found = await retriever.retrieve(
             QueryRequest(
-                question=retrieval_question(req.items),
+                question=q,
                 namespace=namespace,
-                # twice the citable count: hidden chunks are dropped below
+                # twice the citable count: hidden chunks are dropped in the merge
                 top_k=TOP_K * 2,
                 grounding_mode="strict",
             )
         )
-    )
-    # FEAT-026: material hidden from students is never offered, cited or listed: a suggestion
-    # says where to review, and a student cannot review what they cannot see
-    chunks = [c for c in chunks if not is_hidden_source(c.metadata)][:TOP_K]
+        per_question.append(list(found))
+        # content free: how long one search took and how many chunks it kept
+        log.info(
+            "learn_suggestion_retrieved",
+            duration_ms=int((time.monotonic() - started) * 1000),
+            chunks=len(found),
+        )
+    chunks = merge_results(per_question, TOP_K)
     if not chunks:
         return Suggestion("none")
     result = await llm.complete(

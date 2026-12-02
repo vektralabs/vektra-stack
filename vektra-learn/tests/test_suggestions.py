@@ -19,13 +19,16 @@ from vektra_learn.suggestions import (
     MAX_ANSWER_TOKENS,
     MAX_ITEMS,
     RATING_TTL_S,
+    RETRIEVAL_ITEMS,
+    TOP_K,
     ReplayGuard,
     SuggestionItem,
     SuggestionRequest,
     cited_numbers,
     issue_rating_ref,
     make_suggestion,
-    retrieval_question,
+    merge_results,
+    retrieval_questions,
     verify_rating_ref,
     wording_ok,
 )
@@ -101,9 +104,73 @@ def test_the_request_accepts_nothing_beyond_quiz_name_and_question_text(
         SuggestionRequest.model_validate(body)
 
 
-def test_retrieval_question_is_bounded() -> None:
-    q = retrieval_question(_req("parola " * 500, n=MAX_ITEMS).items)
-    assert len(q) <= 1500
+def test_each_retrieval_question_is_bounded_and_only_the_most_recent_are_searched() -> (
+    None
+):
+    qs = retrieval_questions(_req("parola " * 500, n=MAX_ITEMS).items)
+    assert len(qs) == RETRIEVAL_ITEMS
+    assert all(len(q) <= 1500 for q in qs)
+
+
+def test_the_most_recent_questions_are_searched_one_by_one() -> None:
+    req = SuggestionRequest(
+        items=[SuggestionItem(quiz="Q", text=f"domanda  {n}") for n in range(5)]
+    )
+    assert retrieval_questions(req.items) == ["domanda 0", "domanda 1", "domanda 2"]
+
+
+def test_the_merge_takes_turns_skips_duplicates_and_hidden_chunks() -> None:
+    a1, a2, b1, shared = _chunk("a1"), _chunk("a2"), _chunk("b1"), _chunk("shared")
+    hidden = SearchResult(
+        chunk_id=str(uuid4()),
+        score=0.99,
+        text_snippet="riservato",
+        document_id=uuid4(),
+        metadata={"hidden_from_students": True},
+    )
+    merged = merge_results([[shared, a1, a2], [hidden, shared, b1], []], TOP_K)
+    assert [c.text_snippet for c in merged] == ["shared", "a1", "a2", "b1"]
+    assert merge_results([[a1, a2], [b1]], 2) == [a1, b1]
+    assert merge_results([], TOP_K) == []
+
+
+class _PerQuestion:
+    """Each question finds its own chunk; a joined query would find nothing."""
+
+    def __init__(self) -> None:
+        self.calls: list[Any] = []
+
+    async def retrieve(self, query: Any) -> list[SearchResult]:
+        self.calls.append(query)
+        if "\n" in query.question:
+            return []
+        return [_chunk(f"slide su {query.question}")]
+
+
+async def test_several_topics_are_retrieved_one_question_at_a_time() -> None:
+    req = SuggestionRequest(
+        items=[
+            SuggestionItem(quiz="Q", text=t)
+            for t in ("Skinner box", "piccolo Albert", "Bandura", "Pavlov")
+        ]
+    )
+    retriever, llm = _PerQuestion(), _llm("Ripassa [1] e [3].")
+    out = await make_suggestion(
+        req, namespace="ns", retriever=retriever, llm=llm, model="m", names=_no_names
+    )
+    assert [c.question for c in retriever.calls] == [
+        "Skinner box",
+        "piccolo Albert",
+        "Bandura",
+    ]
+    assert all(
+        c.namespace == "ns" and c.conversation_id is None for c in retriever.calls
+    )
+    assert out.outcome == "produced"
+    assert [s["snippet"] for s in out.sources] == [
+        "slide su Skinner box",
+        "slide su Bandura",
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -518,3 +585,60 @@ async def test_the_source_visibility_follows_the_tutor_default() -> None:
     r = await _post(app, "/api/v1/learn/suggestions", BODY)
     assert r.json()["suggestion"] == CANARY_A
     assert r.json()["show_sources"] is False
+
+
+class _SlowRetriever(_PerQuestion):
+    async def retrieve(self, query: Any) -> list[SearchResult]:
+        await asyncio.sleep(0.05)
+        return await super().retrieve(query)
+
+
+async def test_a_slow_host_searches_fewer_questions_but_always_the_first() -> None:
+    req = SuggestionRequest(
+        items=[
+            SuggestionItem(quiz="Q", text=t) for t in ("Skinner", "Albert", "Bandura")
+        ]
+    )
+    slow = _SlowRetriever()
+    out = await make_suggestion(
+        req,
+        namespace="ns",
+        retriever=slow,
+        llm=_llm("Ripassa [1]."),
+        model="m",
+        names=_no_names,
+        retrieval_budget_s=0.0,
+    )
+    assert [c.question for c in slow.calls] == ["Skinner"]
+    assert out.outcome == "produced"
+    roomy = _SlowRetriever()
+    await make_suggestion(
+        req,
+        namespace="ns",
+        retriever=roomy,
+        llm=_llm("Ripassa [1]."),
+        model="m",
+        names=_no_names,
+        retrieval_budget_s=10.0,
+    )
+    assert len(roomy.calls) == RETRIEVAL_ITEMS
+
+
+async def test_the_searches_log_only_durations_and_counts() -> None:
+    with capture_logs() as logs:
+        await make_suggestion(
+            _req(),
+            namespace="ns",
+            retriever=_Retriever([_chunk()]),
+            llm=_llm(CANARY_A),
+            model="m",
+            names=_no_names,
+        )
+    searched = [e for e in logs if e["event"] == "learn_suggestion_retrieved"]
+    assert searched and set(searched[0]) == {
+        "event",
+        "log_level",
+        "duration_ms",
+        "chunks",
+    }
+    assert "CANARY" not in repr(logs)

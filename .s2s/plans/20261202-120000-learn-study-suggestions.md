@@ -111,3 +111,10 @@ setting "Suggerimenti di studio" (default off); privacy provider text updated.
 - Implemented beyond the first draft: citations renumbered 1..k in order of first use (the widget
   maps `[k]` to `sources[k-1]`); namespace resolved as `/learn/query` (enrollment when required).
 - Production: operator flag stays off until OQ-036 (DPO) is answered.
+- F1 2026-12-02: every positive came back `null`. Cause: the 10 questions were joined into one
+  retrieval query and the reranker scored that mixture below the threshold for every chunk (the
+  same questions one by one found their slides; the embedder was NOT the cause: on the 27 F1 quiz
+  questions the current multilingual MiniLM finds the right slide for 21/24 one by one). Fix:
+  search the 3 most recent questions one at a time and merge round robin, within 40% of the time
+  budget (one search costs ~10-14 s on the F1 CPU reranker). Verified on F1 with the block's own
+  request body: suggestion produced in ~15 s (warm model).

@@ -108,28 +108,33 @@ def retrieval_question(items: Sequence[SuggestionItem]) -> str:
 
 
 _RULES = {
+    # No "answer NONE if nothing helps" escape hatch: the retrieval threshold already drops
+    # irrelevant material (REQ-066), and on the F1 test a 7B model took the hatch every time even
+    # with the right chunk in front of it. A NONE answer is still honoured if a model gives one.
     "it": (
         "Sei il tutor del corso. Uno studente ha sbagliato, del tutto o in parte, le domande "
         "di quiz elencate sotto. Scrivi UN suggerimento breve (al massimo 80 parole), in "
-        "italiano, dando del tu, che dica che cosa ripassare e dove, usando SOLO il MATERIALE "
-        "numerato qui sotto e citandolo con il suo numero tra parentesi quadre, per esempio "
-        "[1]. Regole: non parlare mai di voti, punteggi, punti, esiti, promozione o "
-        "bocciatura; non fare previsioni su esami; non dare la risposta corretta alle domande; "
-        'non giudicare lo studente; niente "facile" o "banale". Se il materiale non aiuta, '
-        "rispondi solo NESSUNO."
+        "italiano, dando del tu: indica quale argomento ripassare e in quale blocco del "
+        "MATERIALE numerato, citandolo con il suo numero tra parentesi quadre, per esempio "
+        '"Ripassa ... nel materiale [1]". Usa solo il MATERIALE. Regole: non parlare mai di '
+        "voti, punteggi, punti, esiti, promozione o bocciatura; non fare previsioni su esami; "
+        "non scrivere la risposta corretta alle domande; non giudicare lo studente; niente "
+        '"facile" o "banale".'
     ),
     "en": (
         "You are the course tutor. A student got the quiz questions below wrong, fully or in "
         "part. Write ONE short suggestion (80 words at most), in English, addressing the "
-        'student as "you", that says what to review and where, using ONLY the numbered '
-        "MATERIAL below and citing it by its number in square brackets, for example [1]. "
-        "Rules: never mention grades, scores, points, outcomes, passing or failing; never "
-        "predict exams; never give the correct answer to the questions; never judge the "
-        'student; never say "easy" or "trivial". If the material does not help, answer '
-        "only NONE."
+        'student as "you": say which topic to review and in which block of the numbered '
+        'MATERIAL, citing it by its number in square brackets, for example "Review ... in '
+        'material [1]". Use only the MATERIAL. Rules: never mention grades, scores, points, '
+        "outcomes, passing or failing; never predict exams; never write the correct answer "
+        'to the questions; never judge the student; never say "easy" or "trivial".'
     ),
 }
 _NONE_WORDS = {"NESSUNO", "NONE"}
+_LABEL = re.compile(
+    r"^(?:\*\*)?(?:suggerimento|suggestion)(?: di studio)?(?:\*\*)?\s*:\s*", re.I
+)
 
 
 def build_messages(
@@ -330,7 +335,8 @@ async def make_suggestion(
         temperature=0.2,
         max_tokens=MAX_ANSWER_TOKENS,
     )
-    answer = (result.content or "").strip()
+    # a model may label its answer; the widget titles the bubble already
+    answer = _LABEL.sub("", (result.content or "").strip()).strip()
     if not answer or answer.strip(" .").upper() in _NONE_WORDS:
         return Suggestion("none")
     if len(answer) > MAX_SUGGESTION_CHARS or not wording_ok(answer):

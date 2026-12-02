@@ -203,6 +203,18 @@ async def test_no_material_or_a_bad_answer_gives_no_suggestion(
         llm.complete.assert_not_awaited()
 
 
+async def test_a_leading_label_is_removed() -> None:
+    out = await make_suggestion(
+        _req(),
+        namespace="ns",
+        retriever=_Retriever([_chunk()]),
+        llm=_llm("Suggerimento: Ripassa Bandura nel materiale [1]."),
+        model="m",
+        names=_no_names,
+    )
+    assert out.text == "Ripassa Bandura nel materiale [1]."
+
+
 async def test_citations_are_renumbered_in_order_of_first_use() -> None:
     chunks = [_chunk("a"), _chunk("b"), _chunk("c")]
     out = await make_suggestion(

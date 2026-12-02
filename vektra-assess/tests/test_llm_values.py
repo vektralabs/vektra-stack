@@ -358,7 +358,7 @@ def test_a_derived_lost_score_is_replaced_like_any_invented_one() -> None:
     still passes."""
     idx = _sub_index()
     demo = (
-        "- La mia lettura (da verificare all'orale): probabilmente hai preso i punti relativi "
+        "- La mia lettura (da verificare con il docente): probabilmente hai preso i punti relativi "
         "alla descrizione base del labirinto ma hai perso i 6 punti legati a "
         "“apprendimento latente” e “S-O-R contro S-R”."
     )

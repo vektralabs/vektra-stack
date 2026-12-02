@@ -166,12 +166,19 @@ def test_part_b_names_the_activity_kind() -> None:
 
 
 def test_the_system_prompt_gives_no_advice_about_the_oral() -> None:
-    """FEAT-035: the oral may not take place. The only mention kept is the interpretation
-    prefix the product owner accepted; the R-GRADE class still recognises questions about it."""
+    """FEAT-035: the oral may not take place. The prompt names it only in the sentence that
+    forbids it and in the R-GRADE class, which recognises a student's question about it; the
+    interpretation prefix refers to the teacher, and no spoken script is offered."""
     system = PromptRenderer("x").turn_messages(_bundle(), (), "ciao", "it")[0].content
-    advice = system.replace("La mia lettura (da verificare all'orale)", "")
-    for phrase in ("all'orale", "per l'orale", "discussione orale", "decide l'orale"):
-        assert phrase not in advice, phrase
+    ban = system[system.index("Non nominare mai l'esame orale") :]
+    ban = ban[: ban.index("Per chi decide sul")]
+    r_grade = next(
+        line for line in system.splitlines() if line.startswith("- R-GRADE:")
+    )
+    rest = system.replace(ban, "").replace(r_grade, "")
+    assert "orale" not in rest
+    assert "Non preparare\nrisposte o discorsi da ripetere a voce al docente" in system
+    assert "La mia lettura (da verificare con il docente)" in system
     assert "Cosa manca:" in system
 
 

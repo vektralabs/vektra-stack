@@ -139,6 +139,13 @@ export function buildStyles(theme) {
 .vektra-chat-msg.suggestion {
   border-left: 3px solid var(--vektra-primary, ${t.primary});
 }
+/* the action buttons are icon-only (line-height 0): this one carries text, which would wrap
+   onto itself */
+.vektra-chat-msg-action.vektra-chat-suggestion-hide {
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
 .vektra-chat-suggestion-title {
   font-weight: 600;
   margin-bottom: 4px;

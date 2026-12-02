@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fetchSuggestion, isHidden, markHidden } from "../src/suggestion.js";
 import { ApiClient } from "../src/api-client.js";
+import { buildStyles } from "../src/styles.js";
 
 const json = (status, body) =>
   new Response(JSON.stringify(body), {
@@ -103,5 +104,15 @@ test("a localStorage getter that throws (storage denied) breaks nothing", () => 
   } finally {
     if (desc) Object.defineProperty(globalThis, "localStorage", desc);
     else delete globalThis.localStorage;
+  }
+});
+
+test("the text 'hide' button gets a real line height (the icon buttons use 0)", () => {
+  for (const theme of ["light", "dark"]) {
+    const css = buildStyles(theme);
+    const rule = css.match(/\.vektra-chat-msg-action\.vektra-chat-suggestion-hide \{([^}]*)\}/);
+    assert.ok(rule, theme);
+    assert.match(rule[1], /line-height: 1\.3/);
+    assert.match(rule[1], /white-space: nowrap/);
   }
 });

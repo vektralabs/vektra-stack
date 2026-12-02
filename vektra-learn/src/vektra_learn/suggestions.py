@@ -165,7 +165,7 @@ _FORBIDDEN = tuple(
         # a mark on a grading scale: "18/30", "7/10", "18 su 30", "18 out of 30", "3 punti su 5"
         r"\b\d+(?:[.,]\d+)?\s*(?:/|su|out\s+of)\s*(?:10|30|100)\b",
         r"\b\d+(?:[.,]\d+)?\s*(?:punt[io]|points?)\s+(?:su|out\s+of)\b",
-        r"\b(?:vot[oi]|punteggi[oi]|grades?|scores?)\b",
+        r"\b(?:vot[oi]|punteggi[oi]|totalizzat[oaie]|grades?|scor(?:e|es|ed|ing))\b",
         r"\b(?:promoss[oa]|bocciat[oa]|insufficient[ei]|sufficient[ei]|pass(?:ed|ing)?\s+the|fail(?:ed|ing)?\s+the)\b",
         r"\b(?:prenderai|passerai|supererai|you\s+will\s+(?:pass|fail|get))\b",
         # "è", "era" and the keyboard spelling "e'" (an apostrophe ends no word: no \b after it)
@@ -173,7 +173,7 @@ _FORBIDDEN = tuple(
         r"\b(?:facile|banale|easy|trivial)\b",
     )
 )
-_CITATION = re.compile(r"\[(\d{1,2})\]")
+_CITATION = re.compile(r"\[(\d+)\]")
 
 
 def wording_ok(suggestion: str) -> bool:

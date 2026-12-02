@@ -46,18 +46,21 @@ export async function fetchSuggestion(url, { fetchImpl = fetch, timeoutMs = 3500
 }
 
 /** Whether the student hid the lightbulb for this course in this browser. */
-export function isHidden(courseId, storage = globalThis.localStorage) {
+export function isHidden(courseId, storage = undefined) {
   try {
-    return storage.getItem(HIDE_PREFIX + courseId) === "1";
+    // resolved inside the try: reading localStorage itself throws when storage is denied
+    const store = storage ?? globalThis.localStorage;
+    return store.getItem(HIDE_PREFIX + courseId) === "1";
   } catch {
     return false;
   }
 }
 
 /** Remember that the student hid the lightbulb for this course (best effort). */
-export function markHidden(courseId, storage = globalThis.localStorage) {
+export function markHidden(courseId, storage = undefined) {
   try {
-    storage.setItem(HIDE_PREFIX + courseId, "1");
+    const store = storage ?? globalThis.localStorage;
+    store.setItem(HIDE_PREFIX + courseId, "1");
   } catch {
     // storage blocked: the lightbulb comes back on the next load, nothing else breaks
   }

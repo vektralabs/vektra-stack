@@ -123,6 +123,8 @@ def test_retrieval_question_is_bounded() -> None:
         "La risposta corretta è B [1].",
         "Era facile [1].",
         "Your score was low [1].",
+        "You scored 5 points. Review cell division [1].",
+        "Hai totalizzato poco [1].",
         "The correct answer is B [1].",
     ],
 )
@@ -148,6 +150,7 @@ def test_citations_must_exist_and_be_in_range() -> None:
     assert cited_numbers("vedi [2] e [1] e [2]", 2) == [2, 1]
     assert cited_numbers("nessuna citazione", 2) is None
     assert cited_numbers("vedi [3]", 2) is None
+    assert cited_numbers("vedi [1] e [100]", 1) is None
 
 
 # ---------------------------------------------------------------------------

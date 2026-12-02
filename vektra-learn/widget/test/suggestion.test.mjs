@@ -88,3 +88,20 @@ test("a refused rating reports false", async () => {
   const client = new ApiClient("https://vektra.test", "tok", "C1");
   assert.equal(await client.rateSuggestion("ref", "down"), false);
 });
+
+test("a localStorage getter that throws (storage denied) breaks nothing", () => {
+  const desc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() {
+      throw new Error("SecurityError");
+    },
+  });
+  try {
+    assert.equal(isHidden("C1"), false);
+    assert.doesNotThrow(() => markHidden("C1"));
+  } finally {
+    if (desc) Object.defineProperty(globalThis, "localStorage", desc);
+    else delete globalThis.localStorage;
+  }
+});

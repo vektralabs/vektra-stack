@@ -6,6 +6,7 @@ The query endpoint authenticates via JWT dashboard token (not API key).
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import socket
@@ -1156,15 +1157,25 @@ async def _suggestion_document_names(chunks: Any) -> dict[str, str]:
         return {}
 
 
+#: bound of each step after the suggestion budget (counter, source visibility): the budget (<= 25 s)
+#: plus these stays inside the adapter's 30 s wait
+_AFTER_BUDGET_S = 2.0
+
+
 async def _count(request: Request, course_id: str, column: str) -> None:
-    """Best-effort content-free counter (REQ-106): a failure never changes the answer."""
+    """Best-effort content-free counter (REQ-106): a failure never changes the answer, and a slow
+    database never holds it past ``_AFTER_BUDGET_S``."""
     factory = getattr(request.app.state, "db_session_factory", None)
     if factory is None:
         return
-    try:
+
+    async def _write() -> None:
         async with factory() as sess:
             await bump_counter(sess, course_id, column)
             await sess.commit()
+
+    try:
+        await asyncio.wait_for(_write(), timeout=_AFTER_BUDGET_S)
     except Exception as exc:
         structlog.get_logger(__name__).warning(
             "learn_suggestion_counter_failed", reason=type(exc).__name__
@@ -1282,8 +1293,9 @@ async def study_suggestion(
     factory = getattr(state, "db_session_factory", None)
     if factory is not None:
         try:
-            show_sources = await resolve_show_sources(
-                namespace, factory, default_value=show_sources
+            show_sources = await asyncio.wait_for(
+                resolve_show_sources(namespace, factory, default_value=show_sources),
+                timeout=_AFTER_BUDGET_S,
             )
         except Exception:
             show_sources = False  # unknown: hide rather than show what may be hidden

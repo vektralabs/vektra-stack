@@ -350,6 +350,9 @@ export class ApiClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
+          // a refresh endpoint that never answers must not hold a caller (and its
+          // disabled controls) forever: give up and report no token
+          signal: AbortSignal.timeout(8000),
         });
         if (resp.ok) {
           const data = await resp.json();

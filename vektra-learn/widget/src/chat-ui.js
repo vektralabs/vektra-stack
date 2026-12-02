@@ -615,10 +615,13 @@ export class ChatUI {
         b.setAttribute("aria-label", label);
         b.title = label;
         b.textContent = icon;
+        // a suggestion is rated once: a redrawn bubble (after "New chat") keeps that
+        b.disabled = Boolean(s.rated);
         b.addEventListener("click", async () => {
           for (const x of rateBtns) x.disabled = true;
           const ok = await s.onRate(rating);
           if (ok) {
+            s.rated = true;
             status.textContent = this._lang.suggestionThanks;
           } else {
             for (const x of rateBtns) x.disabled = false;

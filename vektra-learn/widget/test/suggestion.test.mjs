@@ -116,3 +116,11 @@ test("the text 'hide' button gets a real line height (the icon buttons use 0)", 
     assert.match(rule[1], /white-space: nowrap/);
   }
 });
+
+test("the thumbs have a 24 px target (WCAG 2.5.8)", () => {
+  const css = buildStyles("light");
+  const rule = css.match(/\.vektra-chat-msg-action\.vektra-chat-suggestion-rate \{([^}]*)\}/);
+  assert.ok(rule);
+  assert.match(rule[1], /min-width: 24px/);
+  assert.match(rule[1], /min-height: 24px/);
+});

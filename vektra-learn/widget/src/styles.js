@@ -146,6 +146,12 @@ export function buildStyles(theme) {
   line-height: 1.3;
   white-space: nowrap;
 }
+/* the thumbs are emoji text: with line-height 0 the target was 8 px high (WCAG 2.5.8: 24 px) */
+.vektra-chat-msg-action.vektra-chat-suggestion-rate {
+  min-width: 24px;
+  min-height: 24px;
+  line-height: 1;
+}
 .vektra-chat-suggestion-title {
   font-weight: 600;
   margin-bottom: 4px;

@@ -36,6 +36,26 @@ export function dbMicros(iso: unknown): number | null {
 /** How long the closing screen waits for the parent's download token. */
 export const DOWNLOAD_TIMEOUT_MS = 10_000;
 
+/** BUG-032: a session token is renewed once this share of its lifetime has passed, so a
+ *  discussion longer than the token TTL never loses it; a failed renewal is retried after
+ *  ``RENEW_RETRY_MS`` while the token is still valid. */
+export const RENEW_AT_SHARE = 2 / 3;
+export const RENEW_RETRY_MS = 30_000;
+
+/** The ``exp`` of a JWT in milliseconds (the server's clock), or null. Read only to schedule
+ *  the renewal: the server verifies every token, the UI never trusts a claim. */
+export function tokenExpiryMs(token: string | null): number | null {
+  const part = token?.split(".")[1];
+  if (!part) return null;
+  try {
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    const exp = (JSON.parse(json) as { exp?: unknown }).exp;
+    return typeof exp === "number" && Number.isFinite(exp) ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What a snapshot says of the session's state: ``GET /sessions/{sid}`` or the stream's
  *  opening ``state`` (whose ``reason`` is ``outage_reason`` here). */
 interface SnapshotState {
@@ -85,6 +105,7 @@ function ratingOf(d: Details): "up" | "down" | null {
 export class App {
   private state: UiState = INITIAL;
   private token: string | null = null; // the session (or pre-session) token, memory only
+  private renewTimer: ReturnType<typeof setTimeout> | undefined; // BUG-032: next renewal
   private sid: string | null = null;
   private closedAt: Date | null = null;
   private deadline: number | null = null;
@@ -221,7 +242,7 @@ export class App {
       return this.setStatus(M.reloadToResume);
     }
     this.sid = body.session_id;
-    this.token = body.token;
+    this.setSessionToken(body.token);
     this.dispatch({ type: "start_accepted" });
     this.openStream();
   }
@@ -267,9 +288,60 @@ export class App {
     this.sid = sid;
     const view = await this.fetchSession();
     if (!view) return this.dispatch({ type: "unavailable" });
-    if (view.token) this.token = view.token; // resume re-mints the session token
+    if (view.token) this.setSessionToken(view.token); // resume re-mints the session token
     this.apply(view);
     if (this.state.name !== "closed") this.openStream();
+  }
+
+  /** Hold a session token and schedule its renewal (BUG-032): the token lives at most the
+   *  session TTL (15 minutes by default), a discussion up to its cap (2 hours). */
+  private setSessionToken(token: string): void {
+    this.token = token;
+    this.scheduleRenewal(null);
+  }
+
+  /** ``retryMs`` null: at ``RENEW_AT_SHARE`` of the time the token has left; otherwise a retry
+   *  after a failed renewal, only while the token is still valid when it fires. */
+  private scheduleRenewal(retryMs: number | null): void {
+    clearTimeout(this.renewTimer);
+    const exp = tokenExpiryMs(this.token);
+    if (exp === null) return;
+    const left = exp - (Date.now() + this.clockOffset);
+    const delay = retryMs ?? left * RENEW_AT_SHARE;
+    if (left <= 0 || delay >= left) return; // nothing left to renew with: a reload resumes
+    this.renewTimer = setTimeout(() => void this.renewToken(), Math.max(0, delay));
+  }
+
+  /** ``POST /sessions/{sid}/token`` with the token itself. A refusal stops the renewals: a
+   *  closed, revoked or expired session is reported by the routes the discussion uses. */
+  private async renewToken(): Promise<void> {
+    const token = this.token;
+    if (!token || !this.sid || this.state.name === "closed" || this.state.name === "unavailable") return;
+    let r: Response;
+    try {
+      r = await this.fetchImpl(`${this.cfg.apiBase}/sessions/${this.sid}/token`, {
+        method: "POST",
+        headers: this.headers(),
+        cache: "no-store",
+      });
+    } catch {
+      if (this.token === token) this.scheduleRenewal(RENEW_RETRY_MS);
+      return;
+    }
+    if (this.token !== token) return; // closed or replaced meanwhile
+    if (r.ok) {
+      try {
+        const body = (await r.json()) as { token?: unknown };
+        if (typeof body.token === "string" && body.token && this.token === token)
+          return this.setSessionToken(body.token);
+      } catch {
+        // an unreadable answer is retried like a lost one
+      }
+      return this.scheduleRenewal(RENEW_RETRY_MS);
+    }
+    if (r.status >= 500 || r.status === 429) return this.scheduleRenewal(RENEW_RETRY_MS);
+    // 401/404/409: the session is over or this token revoked; a read shows which
+    if (r.status === 409) void this.refresh();
   }
 
   private async fetchSession(): Promise<SessionView | null> {

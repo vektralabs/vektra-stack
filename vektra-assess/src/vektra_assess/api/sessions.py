@@ -11,6 +11,14 @@ re-minted (and the jti stays unconsumed, the transaction rolls back). Resume doe
 epoch: a second tab of the same owner keeps working and is serialized by the pending-reply rule.
 
 ``server_now`` is the database clock; the client's clock is never read.
+
+``POST /api/v1/assess/sessions/{sid}/token`` (BUG-032): RENEWAL with the session token itself.
+A session token lives at most ``VEKTRA_ASSESS_SESSION_TOKEN_TTL_S`` while a discussion lasts up
+to its cap (120 minutes), so the UI renews it before it expires. Same gate as a read (owner,
+site, activity, epoch, any open state, a fresh enrolment); the new token is bound to the row's
+current epoch and capped at its CURRENT deadline plus grace, so an outage credit or extra time is
+followed and a token never outlives the session. Nothing is consumed and the epoch is not bumped:
+the old token stays valid until its own expiry. A session past deadline plus grace gets no token.
 """
 
 from __future__ import annotations
@@ -30,7 +38,10 @@ from vektra_assess.api.deps import (
     settings_of,
     tokens_of,
 )
-from vektra_assess.api.gate import verify_assess_token_any
+from vektra_assess.api.gate import (
+    verify_assess_token_any,
+    verify_assess_token_session,
+)
 from vektra_assess.api.material import Material, MaterialUnavailable, load_material
 from vektra_assess.api.session_gate import (
     ANY_OPEN,
@@ -41,6 +52,7 @@ from vektra_assess.api.session_gate import (
     enforce_clock,
     gate,
     on_session_closed,
+    session_tx,
 )
 from vektra_assess.api.start import CONSUME_JTI
 from vektra_assess.errors import state_conflict, token_invalid
@@ -217,3 +229,37 @@ async def get_session(
         )
         raise fail(rejected.err) from None
     return JSONResponse(content=body, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/sessions/{sid}/token")
+async def renew_session_token(
+    sid: UUID,
+    request: Request,
+    claims: SessionClaims = Depends(verify_assess_token_session),
+) -> JSONResponse:
+    async with session_tx(
+        request,
+        claims,
+        sid,
+        route="renew_session_token",
+        allowed=ANY_OPEN,
+        lock=False,
+        # gate step 6, as resume: a renewal extends the access, so the enrolment must be fresh
+        require_enrolment=True,
+    ) as (_conn, row):
+        try:
+            minted = tokens_of(request).mint_session(
+                sub=row.student_userid,
+                site=row.site_id,
+                cmid=row.cmid,
+                sid=row.id,
+                seq=row.session_no,
+                epoch=row.epoch,
+                deadline=row.deadline_at,
+            )
+        except TokenError:
+            raise GateRejected(token_invalid(), "past_deadline") from None
+    return JSONResponse(
+        content={"token": minted.token, "expires_at": minted.expires_at.isoformat()},
+        headers={"Cache-Control": "no-store"},
+    )

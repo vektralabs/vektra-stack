@@ -74,6 +74,8 @@ export const M = {
   alreadyRated: "Hai già valutato questa risposta.",
   tooLong: (max: number) => `Il messaggio è troppo lungo: al massimo ${max} caratteri.`,
   reloadToResume: "La discussione è stata avviata: ricarica la pagina per riprenderla.",
+  // BUG-032: the session token lapsed in this page (a long sleep, a refused renewal)
+  reloadToContinue: "La connessione alla discussione è scaduta: ricarica la pagina per continuare. Il tempo e i messaggi sono conservati.",
   finishFailed: "La discussione non è stata conclusa. Riprova.",
   pickerLabel: "Elementi della prova",
   pickerPrefix: "Spiegami: ",

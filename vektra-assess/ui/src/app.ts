@@ -41,6 +41,9 @@ export const DOWNLOAD_TIMEOUT_MS = 10_000;
  *  ``RENEW_RETRY_MS`` while the token is still valid. */
 export const RENEW_AT_SHARE = 2 / 3;
 export const RENEW_RETRY_MS = 30_000;
+/** Never two scheduled renewals closer than this: near the deadline the server caps the new
+ *  token at the same ``exp``, and two thirds of a shrinking remainder would loop. */
+export const RENEW_MIN_MS = 60_000;
 
 /** The ``exp`` of a JWT in milliseconds (the server's clock), or null. Read only to schedule
  *  the renewal: the server verifies every token, the UI never trusts a claim. */
@@ -106,6 +109,7 @@ export class App {
   private state: UiState = INITIAL;
   private token: string | null = null; // the session (or pre-session) token, memory only
   private renewTimer: ReturnType<typeof setTimeout> | undefined; // BUG-032: next renewal
+  private renewDue: number | null = null; // when it should fire (local clock), see onVisible
   private sid: string | null = null;
   private closedAt: Date | null = null;
   private deadline: number | null = null;
@@ -186,6 +190,11 @@ export class App {
 
   start(): void {
     this.bridge.listen((m) => void this.onMessage(m));
+    // a frozen or throttled tab (phone in the background, laptop asleep) fires timers late:
+    // back in view, a renewal that is due runs at once, a lapsed token says so
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") this.onVisible();
+    });
     this.bridge.watchHeight(this.main);
     this.bridge.send({ v: 1, type: "vektra-assess-ready" });
   }
@@ -231,6 +240,7 @@ export class App {
       this.token = null;
       return this.dispatch({ type: r.status === 503 ? await this.capacityOr(r) : "unavailable" });
     }
+    this.noteServerDate(r);
     let body: { session_id: string; token: string };
     try {
       body = (await r.json()) as { session_id: string; token: string };
@@ -300,16 +310,51 @@ export class App {
     this.scheduleRenewal(null);
   }
 
-  /** ``retryMs`` null: at ``RENEW_AT_SHARE`` of the time the token has left; otherwise a retry
-   *  after a failed renewal, only while the token is still valid when it fires. */
+  /** The server's clock from a response's ``Date`` header (whole seconds), so the renewal is
+   *  scheduled on the server's time even before the first session read sets a finer offset. */
+  private noteServerDate(r: Response): void {
+    const date = Date.parse(r.headers.get("Date") ?? "");
+    if (!Number.isNaN(date)) this.clockOffset = date - Date.now();
+  }
+
+  /** The time the current token has left, on the server's clock (ms); null without one. */
+  private tokenLeftMs(): number | null {
+    const exp = tokenExpiryMs(this.token);
+    return exp === null ? null : exp - (Date.now() + this.clockOffset);
+  }
+
+  /** ``retryMs`` null: at ``RENEW_AT_SHARE`` of the time the token has left, never sooner than
+   *  ``RENEW_MIN_MS``; otherwise a retry after a failed renewal. Either way only while the
+   *  token is still valid when it fires: a lapsed one cannot renew itself. */
   private scheduleRenewal(retryMs: number | null): void {
     clearTimeout(this.renewTimer);
-    const exp = tokenExpiryMs(this.token);
-    if (exp === null) return;
-    const left = exp - (Date.now() + this.clockOffset);
-    const delay = retryMs ?? left * RENEW_AT_SHARE;
-    if (left <= 0 || delay >= left) return; // nothing left to renew with: a reload resumes
-    this.renewTimer = setTimeout(() => void this.renewToken(), Math.max(0, delay));
+    this.renewDue = null;
+    const left = this.tokenLeftMs();
+    if (left === null) return;
+    const delay = retryMs ?? Math.max(left * RENEW_AT_SHARE, RENEW_MIN_MS);
+    if (left <= 0 || delay >= left) return;
+    this.renewDue = Date.now() + delay;
+    this.renewTimer = setTimeout(() => void this.renewToken(), delay);
+  }
+
+  /** The tab is in view again: a renewal it slept through runs now; a token that lapsed
+   *  meanwhile cannot be renewed, so the student is told to reload (resume re-mints it). */
+  private onVisible(): void {
+    if (this.state.name !== "active" && this.state.name !== "outage") return;
+    const left = this.tokenLeftMs();
+    if (left === null) return;
+    if (left <= 0) return this.tokenLapsed();
+    if (this.renewDue !== null && Date.now() >= this.renewDue) void this.renewToken();
+  }
+
+  /** The token is gone for this page: say so once; the composer stays as it is (a send fails
+   *  with its own message) and a reload resumes the session with a fresh token. */
+  private tokenLapsed(): void {
+    clearTimeout(this.renewTimer);
+    this.renewDue = null;
+    if (this.status.textContent === M.reloadToContinue) return;
+    this.setStatus(M.reloadToContinue);
+    this.live.say(M.reloadToContinue);
   }
 
   /** ``POST /sessions/{sid}/token`` with the token itself. A refusal stops the renewals: a
@@ -329,6 +374,7 @@ export class App {
       return;
     }
     if (this.token !== token) return; // closed or replaced meanwhile
+    this.noteServerDate(r);
     if (r.ok) {
       try {
         const body = (await r.json()) as { token?: unknown };
@@ -340,8 +386,10 @@ export class App {
       return this.scheduleRenewal(RENEW_RETRY_MS);
     }
     if (r.status >= 500 || r.status === 429) return this.scheduleRenewal(RENEW_RETRY_MS);
-    // 401/404/409: the session is over or this token revoked; a read shows which
-    if (r.status === 409) void this.refresh();
+    // 409: the session closed, a read shows it; 401/404: this token cannot be renewed (expired,
+    // revoked): if the session is still open the student is told to reload
+    if (r.status === 409) return void this.refresh();
+    if (this.state.name === "active" || this.state.name === "outage") this.tokenLapsed();
   }
 
   private async fetchSession(): Promise<SessionView | null> {

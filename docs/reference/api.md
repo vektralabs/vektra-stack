@@ -290,7 +290,7 @@ selected server-side at Start.
 | POST | `/api/v1/assess/sessions/{sid}/turns` | session | body `{"text"}`, or `{"text", "contests_turn": N}` for a thumbs down (FEAT-034: `text` is the mandatory reason, the reply `N` is rated `down` in the same transaction); `202 {"session_id", "turn_no"}`; the reply streams on the events | `400 ERR-ASSESS-014` (`message_empty`, `message_too_long`, `not_a_bot_turn`), `409 ERR-ASSESS-010` (reply pending), `409 ERR-ASSESS-011` (`already_rated`, with `rating`), `409 ERR-ASSESS-011` (deadline passed, OUTAGE), `429 ERR-ASSESS-012` (`message_rate` "Attendi qualche secondo"), `503 ERR-ASSESS-001` (`enrolment_freshness`) |
 | POST | `/api/v1/assess/sessions/{sid}/retry` | session | `202 {"session_id", "state", "reply_pending"}`; asks the server to answer a pending turn now, never ends OUTAGE | `409`, `429 ERR-ASSESS-012` (`retry_rate`) |
 | POST | `/api/v1/assess/sessions/{sid}/turns/{turn_no}/flag` | session | thumbs up (FEAT-034): body `{"rating": "up"}`; `201` (or `200`: already up) `{"session_id", "turn_no", "rating": "up"}` | `400 ERR-ASSESS-014` (`not_a_bot_turn`; `reason_required` for `"down"`, which goes through `POST .../turns` with `contests_turn`; `body_not_object` without a body; `body_timeout` when the body does not arrive within 5 s), `409 ERR-ASSESS-011` (`already_rated`: the reply is `down`), `409 ERR-ASSESS-009` after the close, `429 ERR-ASSESS-012` (`flag_rate`) |
-| POST | `/api/v1/assess/sessions/{sid}/token` | session | `200 {"token", "expires_at"}`, `Cache-Control: no-store`: a new session token for the same session and epoch, capped at the current deadline plus the reply grace (an outage credit or extra time is followed); the old token stays valid until its own expiry. Same gate as a read, with a fresh enrolment (BUG-032: the UI renews the token before it expires, so a discussion longer than the token TTL never loses it) | `401` (also past deadline plus grace, or a revoked epoch), `404 ERR-ASSESS-008`, `409 ERR-ASSESS-009` (closed), `503 ERR-ASSESS-001` |
+| POST | `/api/v1/assess/sessions/{sid}/token` | session | `200 {"token", "expires_at"}`, `Cache-Control: no-store`: a new session token for the same session and epoch, capped at the current deadline plus the reply grace (an outage credit or extra time is followed; in OUTAGE, where the credit lands only when the outage ends, at the deadline plus what is left of the outage cap C); the old token stays valid until its own expiry. Same gate as a read, with a fresh enrolment; at most 6 renewals a minute per session (BUG-032: the UI renews the token before it expires, so a discussion longer than the token TTL never loses it) | `401` (also past deadline plus grace, or a revoked epoch), `404 ERR-ASSESS-008`, `409 ERR-ASSESS-009` (closed), `429` (`details.reason` `renew_rate`), `503 ERR-ASSESS-001` |
 | POST | `/api/v1/assess/sessions/{sid}/finish` | session | `200 {"session_id", "state": "CLOSED", "close_reason"}`, idempotent | `401`, `404`, `409` |
 
 **Transcripts** (plan assess-transcript-delivery; REQ-074, REQ-082, REQ-088, BR-016). One transcript
@@ -742,9 +742,12 @@ Handshake: the UI posts `vektra-assess-ready` once it listens; the parent answer
 `vektra-assess-token` or `vektra-assess-unavailable`. The UI holds the token in memory only; a
 reload loses it and the parent mints a new pre-session token for a resume (`GET
 /sessions/{sid}` re-mints the session token). During the discussion the UI renews the session
-token with `POST /sessions/{sid}/token` once two thirds of its lifetime have passed (a lost
-renewal is retried every 30 s while the token is valid; a refusal stops the renewals), so a
+token with `POST /sessions/{sid}/token` once two thirds of its lifetime have passed, never
+twice within a minute (a lost renewal is retried every 30 s while the token is valid), so a
 session longer than `VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` keeps sending turns without a reload.
+The schedule uses the server's clock (the `Date` header of Start and of each renewal, then the
+session reads). A tab back in view runs a renewal it slept through; a token that lapsed meanwhile,
+or a renewal refused with 401/404, shows "ricarica la pagina per continuare" (a reload resumes).
 
 Resume without `sid`: the plugin sends `mode: "resume"` and no `sid`. The UI then reads the
 open session's `session_id` from `GET /state` with the same pre-session token and resumes with

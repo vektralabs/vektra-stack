@@ -191,3 +191,44 @@ async def test_another_students_session_is_404(pg, worker) -> None:  # type: ign
         )
         assert r.status_code == 404 and err(r)["code"] == "ERR-ASSESS-008"
         assert "expires_at" not in r.text
+
+
+async def test_in_an_outage_the_token_reaches_past_the_old_deadline(pg, worker) -> None:  # type: ignore[no-untyped-def]
+    """Review: in OUTAGE the stored deadline is the pre-outage one (the credit lands when the
+    outage ends). A renewal there is capped at that deadline plus what is left of the outage
+    cap C, so the token survives an outage the session survives, and no further."""
+    async with world(pg) as w:
+        s = await seed_session(w, worker, "ACTIVE", cap_minutes=20)  # C = 600 s
+        await pg.run(
+            "super",
+            "UPDATE assess_sessions SET state = 'OUTAGE', credited_outage_s = 100, "
+            "deadline_at = now() + interval '30 seconds' WHERE id = :s",
+            {"s": s.session_id},
+        )
+        r = await w.client.post(
+            f"/api/v1/assess/sessions/{s.session_id}/token",
+            headers=bearer(s.session_token),
+        )
+        assert r.status_code == 200, r.text
+        new = claims_of(r.json()["token"])
+        deadline, grace = await deadline_and_grace(pg, s.session_id)
+        assert new["exp"] > deadline + grace  # past the pre-outage deadline
+        assert (
+            new["exp"] <= deadline + (600 - 100) + grace
+        )  # never past the longest credit
+
+
+async def test_renewals_are_rate_limited_per_session(pg, worker) -> None:  # type: ignore[no-untyped-def]
+    from vektra_assess.api.sessions import RENEW_RPM
+
+    async with world(pg) as w:
+        s = await seed_session(w, worker, "ACTIVE")
+        codes = []
+        for _ in range(RENEW_RPM + 1):
+            r = await w.client.post(
+                f"/api/v1/assess/sessions/{s.session_id}/token",
+                headers=bearer(s.session_token),
+            )
+            codes.append(r.status_code)
+        assert codes[:RENEW_RPM] == [200] * RENEW_RPM
+        assert codes[-1] == 429 and "token" not in r.json()

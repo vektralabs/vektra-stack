@@ -3,17 +3,22 @@
 // token TTL (15 minutes) never loses it mid-way.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App, RENEW_RETRY_MS, tokenExpiryMs } from "../src/app";
+import { M } from "../src/messages.it";
 import { Bridge } from "../src/bridge";
 
 const b64url = (o: unknown) =>
   btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 /** An unsigned token with only the claims the UI reads (the server verifies the real ones). */
+let serverSkewMs = 0; // the server's clock minus the (fake) client clock
+const serverNow = () => Date.now() + serverSkewMs;
 const jwt = (expInS: number, tag: string) =>
-  `${b64url({ alg: "HS256" })}.${b64url({ exp: Math.floor(Date.now() / 1000) + expInS, tag })}.sig`;
+  `${b64url({ alg: "HS256" })}.${b64url({ exp: Math.floor(serverNow() / 1000) + expInS, tag })}.sig`;
+const dated = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { Date: new Date(serverNow()).toUTCString() } });
 
 type Reply = Response | Error;
 
-function rig(renewals: Reply[]) {
+function rig(renewals: Reply[], start?: () => Response) {
   const calls: string[] = [];
   const root = document.createElement("main");
   document.body.replaceChildren(root);
@@ -30,6 +35,7 @@ function rig(renewals: Reply[]) {
         return next ?? new Response("{}", { status: 500 });
       }
       if (url.endsWith("/turns")) return Response.json({ turn_no: 3 }, { status: 202 });
+      if (url === "/api/sessions" && start) return start();
       return new Promise<Response>(() => {});
     }) as unknown as typeof fetch,
   );
@@ -46,8 +52,16 @@ function rig(renewals: Reply[]) {
 
 const renewCalls = (calls: string[]) => calls.filter((c) => c.includes("/token"));
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  serverSkewMs = 0;
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe() {}
+  };
+});
 afterEach(() => vi.useRealTimers());
+
+const visible = () => document.dispatchEvent(new Event("visibilitychange"));
 
 describe("BUG-032 session token renewal", () => {
   it("reads the expiry of a token, and nothing from a malformed one", () => {
@@ -108,5 +122,60 @@ describe("BUG-032 session token renewal", () => {
     internals.setSessionToken(jwt(180, "A"));
     await vi.advanceTimersByTimeAsync(121_000);
     expect(renewCalls(calls)).toHaveLength(1);
+  });
+
+  it("schedules on the server's clock: a client clock 20 minutes ahead still renews", async () => {
+    serverSkewMs = -20 * 60_000;
+    const first = jwt(900, "A");
+    const { calls, internals } = rig([Response.json({ token: jwt(1800, "B") })], () =>
+      dated({ session_id: "S1", token: first }, 202),
+    );
+    internals.state = { name: "starting" };
+    await (internals as unknown as { startSession: () => Promise<void> }).startSession();
+    expect(internals.token).toBe(first);
+    await vi.advanceTimersByTimeAsync(601_000);
+    expect(renewCalls(calls)).toHaveLength(1);
+  });
+
+  it("a tab back in view runs the renewal it slept through", async () => {
+    const fresh = jwt(1800, "B");
+    const { a, calls, internals } = rig([Response.json({ token: fresh })]);
+    a.start();
+    internals.setSessionToken(jwt(900, "A"));
+    vi.setSystemTime(Date.now() + 700_000); // the tab was frozen: its timer has not fired
+    visible();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renewCalls(calls)).toHaveLength(1);
+    expect(internals.token).toBe(fresh);
+  });
+
+  it("a token that lapsed while the tab slept asks for a reload, once", async () => {
+    const { a, calls, internals } = rig([]);
+    a.start();
+    internals.setSessionToken(jwt(900, "A"));
+    vi.setSystemTime(Date.now() + 1_000_000);
+    visible();
+    visible();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renewCalls(calls)).toEqual([]);
+    expect(a.status.textContent).toBe(M.reloadToContinue);
+    expect(a.live.announcements).toBe(1);
+  });
+
+  it("a refused renewal of an open session asks for a reload", async () => {
+    const { a, internals } = rig([new Response("{}", { status: 401 })]);
+    internals.setSessionToken(jwt(900, "A"));
+    await vi.advanceTimersByTimeAsync(601_000);
+    expect(a.status.textContent).toBe(M.reloadToContinue);
+  });
+
+  it("near the deadline a renewal that cannot extend the token does not loop", async () => {
+    // the server caps every token at deadline + grace: the same exp comes back each time
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const capped = () => `${b64url({ alg: "HS256" })}.${b64url({ exp })}.sig`;
+    const { calls, internals } = rig(Array.from({ length: 20 }, () => Response.json({ token: capped() })));
+    internals.setSessionToken(capped());
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(renewCalls(calls).length).toBeLessThanOrEqual(3);
   });
 });

@@ -349,14 +349,18 @@ async def make_suggestion(
     per_question: list[list[SearchResult]] = []
     began = time.monotonic()
     for q in retrieval_questions(req.items):
-        if (
-            per_question
-            and retrieval_budget_s is not None
-            and time.monotonic() - began >= retrieval_budget_s
-        ):
-            break
         started = time.monotonic()
-        found = await retriever.retrieve(
+        # the first search always runs; a later one gets only what is left of the budget: the
+        # chunks already found are enough to write the suggestion, a late search would leave no
+        # time to write it
+        remaining = (
+            retrieval_budget_s - (started - began)
+            if per_question and retrieval_budget_s is not None
+            else None
+        )
+        if remaining is not None and remaining <= 0:
+            break
+        search = retriever.retrieve(
             QueryRequest(
                 question=q,
                 namespace=namespace,
@@ -365,6 +369,13 @@ async def make_suggestion(
                 grounding_mode="strict",
             )
         )
+        if remaining is None:
+            found = await search
+        else:
+            try:
+                found = await asyncio.wait_for(search, remaining)
+            except TimeoutError:
+                break
         per_question.append(list(found))
         # content free: how long one search took and how many chunks it kept
         log.info(

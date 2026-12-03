@@ -624,6 +624,36 @@ async def test_a_slow_host_searches_fewer_questions_but_always_the_first() -> No
     assert len(roomy.calls) == RETRIEVAL_ITEMS
 
 
+class _SlowAfterFirst(_PerQuestion):
+    async def retrieve(self, query: Any) -> list[SearchResult]:
+        found = await super().retrieve(query)
+        if len(self.calls) > 1:
+            await asyncio.sleep(5)
+        return found
+
+
+async def test_a_later_search_is_cut_at_the_remaining_budget() -> None:
+    req = SuggestionRequest(
+        items=[SuggestionItem(quiz="Q", text=t) for t in ("Skinner", "Albert")]
+    )
+    retriever = _SlowAfterFirst()
+    began = time.monotonic()
+    out = await make_suggestion(
+        req,
+        namespace="ns",
+        retriever=retriever,
+        llm=_llm("Ripassa [1]."),
+        model="m",
+        names=_no_names,
+        retrieval_budget_s=0.2,
+    )
+    # the second search started inside the budget and was stopped when it ran out: the first
+    # search's chunks still make the suggestion
+    assert time.monotonic() - began < 2
+    assert [c.question for c in retriever.calls] == ["Skinner", "Albert"]
+    assert out.outcome == "produced"
+
+
 async def test_the_searches_log_only_durations_and_counts() -> None:
     with capture_logs() as logs:
         await make_suggestion(

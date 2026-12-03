@@ -65,3 +65,34 @@ export function markHidden(courseId, storage = undefined) {
     // storage blocked: the lightbulb comes back on the next load, nothing else breaks
   }
 }
+
+/** Whether the suggestion can still be rated: not rated yet and no rating on its way. */
+export function canRate(s) {
+  return !s.rated && !s.pending;
+}
+
+/**
+ * Rate a suggestion once. `s.view` is the bubble on screen ({ setEnabled, thank }): "New chat"
+ * redraws the bubble and replaces it, so the outcome goes to whichever bubble is shown when the
+ * request ends, and a bubble drawn while the request is on its way starts disabled (canRate).
+ */
+export async function rateOnce(s, rating) {
+  if (!canRate(s)) return false;
+  s.pending = true;
+  s.view?.setEnabled(false);
+  let ok = false;
+  try {
+    ok = Boolean(await s.onRate(rating));
+  } catch {
+    ok = false;
+  } finally {
+    s.pending = false;
+  }
+  if (ok) {
+    s.rated = true;
+    s.view?.thank();
+  } else {
+    s.view?.setEnabled(true);
+  }
+  return ok;
+}

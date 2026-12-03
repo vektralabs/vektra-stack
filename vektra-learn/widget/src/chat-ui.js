@@ -4,6 +4,7 @@
  */
 
 import { renderMarkdown } from "./markdown.js";
+import { canRate, rateOnce } from "./suggestion.js";
 import { buildStyles } from "./styles.js";
 
 const I18N = {
@@ -615,21 +616,22 @@ export class ChatUI {
         b.setAttribute("aria-label", label);
         b.title = label;
         b.textContent = icon;
-        // a suggestion is rated once: a redrawn bubble (after "New chat") keeps that
-        b.disabled = Boolean(s.rated);
-        b.addEventListener("click", async () => {
-          for (const x of rateBtns) x.disabled = true;
-          const ok = await s.onRate(rating);
-          if (ok) {
-            s.rated = true;
-            status.textContent = this._lang.suggestionThanks;
-          } else {
-            for (const x of rateBtns) x.disabled = false;
-          }
-        });
+        // a suggestion is rated once: a bubble redrawn after "New chat" stays disabled once
+        // rated or while a rating is on its way
+        b.disabled = !canRate(s);
+        b.addEventListener("click", () => rateOnce(s, rating));
         rateBtns.push(b);
         row.insertBefore(b, status);
       }
+      // this bubble is now the one on screen: a pending rating reports its outcome here
+      s.view = {
+        setEnabled: (on) => {
+          for (const x of rateBtns) x.disabled = !on;
+        },
+        thank: () => {
+          status.textContent = this._lang.suggestionThanks;
+        },
+      };
     }
     const hide = document.createElement("button");
     hide.type = "button";

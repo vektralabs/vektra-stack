@@ -2,7 +2,7 @@
 // and the rating call. Runs the real modules against a stubbed fetch and storage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fetchSuggestion, isHidden, markHidden } from "../src/suggestion.js";
+import { canRate, fetchSuggestion, isHidden, markHidden, rateOnce } from "../src/suggestion.js";
 import { ApiClient } from "../src/api-client.js";
 import { buildStyles } from "../src/styles.js";
 
@@ -123,4 +123,58 @@ test("the thumbs have a 24 px target (WCAG 2.5.8)", () => {
   assert.ok(rule);
   assert.match(rule[1], /min-width: 24px/);
   assert.match(rule[1], /min-height: 24px/);
+});
+
+// a bubble's controls as rateOnce sees them: records what it was told to show
+const view = () => {
+  const v = { enabled: [], thanked: 0 };
+  v.setEnabled = (on) => v.enabled.push(on);
+  v.thank = () => {
+    v.thanked += 1;
+  };
+  return v;
+};
+
+test("a bubble redrawn while a rating is pending starts disabled and gets the outcome", async () => {
+  let resolve;
+  const s = { onRate: () => new Promise((r) => (resolve = r)) };
+  const first = view();
+  s.view = first;
+  const pending = rateOnce(s, "up");
+  assert.deepEqual(first.enabled, [false]);
+  // "New chat", then the lightbulb: the new bubble reads the state when it is drawn
+  assert.equal(canRate(s), false);
+  const second = view();
+  s.view = second;
+  assert.equal(await rateOnce(s, "down"), false, "no second request while one is pending");
+  resolve(true);
+  assert.equal(await pending, true);
+  assert.equal(second.thanked, 1, "the thanks go to the bubble on screen");
+  assert.equal(first.thanked, 0);
+  assert.equal(canRate(s), false);
+});
+
+test("a failed rating re-enables the bubble on screen so the student can retry", async () => {
+  let resolve;
+  const s = { onRate: () => new Promise((r) => (resolve = r)) };
+  s.view = view();
+  const pending = rateOnce(s, "up");
+  const second = view();
+  s.view = second;
+  resolve(false);
+  assert.equal(await pending, false);
+  assert.deepEqual(second.enabled, [true]);
+  assert.equal(canRate(s), true);
+});
+
+test("a rating call that throws counts as a failure", async () => {
+  const s = {
+    onRate: async () => {
+      throw new Error("offline");
+    },
+  };
+  s.view = view();
+  assert.equal(await rateOnce(s, "up"), false);
+  assert.deepEqual(s.view.enabled, [false, true]);
+  assert.equal(canRate(s), true);
 });

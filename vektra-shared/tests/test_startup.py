@@ -69,8 +69,18 @@ class TestSchemaProblem:
         platform = script.get_revision("platform@head").revision
         assessment = script.get_revision("assess@head").revision
         assert _problem({platform}, ("platform",)) is None
-        assert _problem({assessment}, ("platform", "assess")) is None  # implied
-        assert _problem({assessment}, ("platform",)) is None  # assess turned off
+        assert _problem({platform, assessment}, ("platform", "assess")) is None
+        assert _problem({platform, assessment}, ("platform",)) is None  # assess off
+
+    def test_a_platform_revision_after_the_assess_dependency_is_still_required(
+        self,
+    ) -> None:
+        """The assess branch depends on platform 0009; platform 0010 (FEAT-038) is not implied
+        by the assess head, so a database at the assess head alone is behind on the platform."""
+        assessment = _script().get_revision("assess@head").revision
+        err = _problem({assessment}, ("platform", "assess"))
+        assert err is not None
+        assert "0010" in err.detail
 
     def test_a_pending_branch_says_which_upgrade_to_run(self) -> None:
         platform = _script().get_revision("platform@head").revision

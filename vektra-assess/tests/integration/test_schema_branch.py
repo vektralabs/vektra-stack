@@ -135,7 +135,7 @@ async def test_a_with_assess_off_the_entrypoint_creates_no_assess_object(
     url = await _database(server, "assess_off")
     out = _entrypoint(url, assess=None)
     assert "Assess is disabled" in out
-    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0009"]
+    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0010"]
     assert await _counts(url) == (0, 0, 0)
     # "false" is as off as unset
     _entrypoint(url, assess="false")
@@ -157,7 +157,7 @@ async def test_a_with_assess_off_the_entrypoint_creates_no_assess_object(
             await check_database_schema(url, ini, branches=("platform",))
         assert "unknown to this release: ['0044']" in exc.value.detail
     finally:
-        await _sql(url, "UPDATE alembic_version SET version_num = '0009'")
+        await _sql(url, "UPDATE alembic_version SET version_num = '0010'")
 
 
 async def test_b_with_assess_on_the_entrypoint_migrates_both_branches(
@@ -165,8 +165,9 @@ async def test_b_with_assess_on_the_entrypoint_migrates_both_branches(
 ) -> None:
     url = await _database(server, "assess_on")
     _entrypoint(url, assess="true")
-    # Alembic records the assess head only: a0001 and the 0009 it depends on are implied
-    assert [r[0] for r in await _sql(url, VERSIONS)] == ["a0009"]
+    # one row per branch head: the platform head (0010) and the assess head (a0009); a0001 and the
+    # 0009 it depends on are implied
+    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0010", "a0009"]
     assert await _counts(url) == (TABLES, ROLES, FUNCTIONS)
     # the startup schema step agrees: both branches at head, and a disabled deployment that
     # keeps the assess schema is still accepted
@@ -197,7 +198,7 @@ async def test_c_the_squash_equals_the_old_chain(server: Any) -> None:
 
 
 async def test_d_the_downgrade_gives_back_the_platform_schema(server: Any) -> None:
-    """``alembic downgrade assess@base`` leaves exactly the platform schema at 0009: the api_keys
+    """``alembic downgrade assess@base`` leaves exactly the platform schema at its head: the api_keys
     constraint restored, the reserved namespace gone (the trace column is the platform's)."""
     platform = await _database(server, "platform_only")
     _run(platform, "alembic", "upgrade", "platform@head")
@@ -206,7 +207,7 @@ async def test_d_the_downgrade_gives_back_the_platform_schema(server: Any) -> No
     url = await _database(server, "round_trip")
     _run(url, "alembic", "upgrade", "heads")
     _run(url, "alembic", "downgrade", "assess@base")
-    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0009"]
+    assert [r[0] for r in await _sql(url, VERSIONS)] == ["0010"]
     got, _ = await _dumps(server, url)
     assert got == want
     tables, _, functions = await _counts(url)

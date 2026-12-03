@@ -610,6 +610,11 @@ async def _run_startup(app: FastAPI) -> None:
     if registry.has("learn", "default"):
         app.state.learn_service = registry.get("learn", "default")
         app.state.learn_require_enrollment = settings.learn_require_enrollment
+        # FEAT-038: study suggestions (off unless the operator turns them on)
+        app.state.learn_suggestions_enabled = settings.learn_suggestions_enabled
+        app.state.learn_suggestions_secret = settings.learn_suggestions_secret
+        app.state.learn_suggestions_timeout_s = settings.learn_suggestions_timeout_s
+        app.state.learn_suggestions_model = settings.llm_provider
 
     # the assess PendingTurnDriver (plan 8 M4.3): after every step passed, in both serving paths
     start_assess_background(app)

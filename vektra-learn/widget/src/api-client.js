@@ -159,6 +159,38 @@ export class ApiClient {
   }
 
   /**
+   * Rate a study suggestion (FEAT-038): thumbs up or down, once per suggestion. The server
+   * keeps a per-course count only.
+   * @param {string} ratingRef - the suggestion's signed reference
+   * @param {"up"|"down"} rating
+   * @returns {Promise<boolean>} true when the rating was recorded
+   */
+  async rateSuggestion(ratingRef, rating, _retried = false) {
+    let resp;
+    try {
+      resp = await fetch(`${this._apiUrl}/api/v1/learn/suggestions/rating`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this._token}`,
+        },
+        body: JSON.stringify({ rating_ref: ratingRef, rating }),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch {
+      return false;
+    }
+    if (resp.status === 401 && !_retried) {
+      const newToken = await this._refreshToken();
+      if (newToken) {
+        this._token = newToken;
+        return this.rateSuggestion(ratingRef, rating, true);
+      }
+    }
+    return resp.status === 204;
+  }
+
+  /**
    * Check if the Vektra API is reachable.
    * @returns {Promise<boolean>}
    */
@@ -318,6 +350,9 @@ export class ApiClient {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
+          // a refresh endpoint that never answers must not hold a caller (and its
+          // disabled controls) forever: give up and report no token
+          signal: AbortSignal.timeout(8000),
         });
         if (resp.ok) {
           const data = await resp.json();

@@ -201,6 +201,26 @@ class AdvancedQueryPipeline:
                 metadata=err_meta,
             )
 
+    async def retrieve(self, query: QueryRequest) -> list[SearchResult]:
+        """The chunks ``execute`` would ground an answer on, with no LLM answer and no write.
+
+        Runs the same pre-LLM steps (safeguards, search, rerank, filter, parent expansion) with
+        no conversation: no history is read, so the query is not rewritten, and no trace or turn
+        is stored (FEAT-038, REQ-106). A blocked query or no relevant context gives ``[]``.
+        """
+        standalone = dataclasses.replace(query, conversation_id=None)
+        (
+            _steps,
+            filtered,
+            no_relevant_context,
+            blocked,
+            _q,
+            _h,
+        ) = await self._run_pre_llm_steps(standalone)
+        if blocked or no_relevant_context:
+            return []
+        return filtered
+
     # -- Pre-LLM steps shared between execute() and execute_stream() --
 
     async def _run_pre_llm_steps(

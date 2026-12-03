@@ -797,3 +797,50 @@ async def test_stream_hidden_chunk_withheld_from_sources():
     returned = {s["chunk_id"] for s in sources_chunk.data}
     assert visible.chunk_id in returned
     assert hidden.chunk_id not in returned
+
+
+# ---------------------------------------------------------------------------
+# retrieve(): grounding chunks without an answer and without writes (FEAT-038)
+# ---------------------------------------------------------------------------
+
+
+async def test_retrieve_returns_the_filtered_chunks_with_no_llm_call_and_no_turn():
+    from vektra_shared.protocols import ContextRetriever
+
+    kept = _make_search_result(0.9, "relevant")
+    dropped = _make_search_result(0.1, "irrelevant")
+    vector_store = AsyncMock()
+    vector_store.search = AsyncMock(return_value=[kept, dropped])
+    llm = MagicMock()
+    llm.complete = AsyncMock()
+    llm.count_tokens = MagicMock(return_value=10)
+    conv_store = InMemoryConversationStore()
+    pipeline = _make_pipeline(
+        vector_store=vector_store,
+        llm=llm,
+        pipeline_config=_make_pipeline_config(**{"VEKTRA_MIN_RELEVANCE_SCORE": 0.5}),
+    )
+    pipeline._conversation_store = conv_store
+    assert isinstance(pipeline, ContextRetriever)
+
+    cid = uuid4()
+    chunks = await pipeline.retrieve(QueryRequest(question="Q?", conversation_id=cid))
+
+    assert [c.chunk_id for c in chunks] == [kept.chunk_id]
+    llm.complete.assert_not_awaited()
+    assert await conv_store.get_history(cid) == []
+
+
+async def test_retrieve_is_empty_when_a_safeguard_blocks():
+    vector_store = AsyncMock()
+    vector_store.search = AsyncMock(return_value=[_make_search_result(0.9, "x")])
+    for blocked in ("pre_query", "post_retrieval"):
+        safeguard = AsyncMock()
+        for name in ("pre_query", "post_retrieval", "pre_response"):
+            setattr(
+                safeguard,
+                name,
+                AsyncMock(return_value=SafeguardResult(allowed=name != blocked)),
+            )
+        pipeline = _make_pipeline(vector_store=vector_store, safeguard=safeguard)
+        assert await pipeline.retrieve(QueryRequest(question="Q?")) == []

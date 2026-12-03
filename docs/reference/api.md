@@ -1559,6 +1559,63 @@ Returns `204` on success and `404 ERR-LEARN-005` when the conversation does not 
 
 **Audit (NFR-007)**: every successful read writes a `learn_conversation_turns_read` audit row carrying `namespace`, `conversation_id`, `turn_count`, `student_id`, and `course_id`. The audit row is generated even if the upstream middleware did not set a request id.
 
+### POST /api/v1/learn/suggestions
+
+One study suggestion from the quiz questions a student got wrong (FEAT-038, REQ-104..REQ-106, ADR-0034). Called **server to server by the LMS adapter**, never by the browser: the adapter reads the student's own results as the student, under the review options in force, and sends only what the student can see was wrong.
+
+**Auth**: two credentials. `Authorization: Bearer <API key>` of the LMS adapter (`query` scope, `admin` satisfies it): the browser never holds one, so a student cannot call this route from the page with arbitrary text. `X-Vektra-Learn-Token: <dashboard token>` of the student: it binds the request to one course; missing or invalid is `401 ERR-LEARN-003`. The namespace is resolved as for `/learn/query` (the enrollment when `VEKTRA_LEARN_REQUIRE_ENROLLMENT` is true, else the token's `namespace` or `course_id`).
+
+**Request**: `extra="forbid"` at every level; any other field is `422`.
+
+```json
+{
+  "language": "it",
+  "items": [
+    {"quiz": "Quiz 2", "text": "Che cos'è il rinforzo vicario?"}
+  ]
+}
+```
+
+| Field | Rules |
+|---|---|
+| `language` | `it` (default) or `en` |
+| `items` | 1 to 10, most recent attempts first |
+| `items[].quiz` | quiz name, 1..255 characters |
+| `items[].text` | question text as plain text, 1..4000 characters |
+
+**Response** `200`:
+
+```json
+{
+  "suggestion": "Ripassa l'apprendimento per osservazione nelle slide su Bandura [1].",
+  "sources": [{"n": 1, "chunk_id": "...", "doc_id": "...", "document_name": "slide-04.pdf", "snippet": "..."}],
+  "rating_ref": "eyJj...",
+  "show_sources": true
+}
+```
+
+`show_sources` is the FEAT-014 hint resolved for the namespace as for the tutor's answers (namespace config > `VEKTRA_LEARN_SHOW_SOURCES`; `false` when it cannot be read); the widget's `data-show-sources` overrides it. Sources are never chunks hidden from students (FEAT-026): those are dropped before the prompt.
+
+`suggestion` is `null` (no lightbulb, never an error) when `VEKTRA_LEARN_SUGGESTIONS_ENABLED` is off (no retrieval, no LLM call), enrollment is required and missing, nothing relevant is retrieved, the model answers that nothing helps, the answer fails the wording check (BR-017: grade, score, outcome prediction, correct answer, judgement), cites nothing or cites a chunk not retrieved for this request, or the time budget (`VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S`) runs out. Citations are renumbered `1..k` in order of first use, so `[k]` is `sources[k-1]`.
+
+**Prompt budget**: at most 4 chunks of 1500 characters, 10 questions of 600 characters, and an answer of 300 tokens, so a small-context local model fits.
+
+**Retrieval**: the query pipeline's own `retrieve()` (`ContextRetriever`): same safeguards, filters and namespace as the tutor, no conversation history, no trace, no turn. The questions are searched **one at a time**, the most recent first, at most 3: a single query joining several topics is scored as irrelevant to every chunk by the reranker. The searches stop once 40% of `VEKTRA_LEARN_SUGGESTIONS_TIMEOUT_S` is spent: the first question is always searched, a later search is cut when that share runs out and the chunks already found are kept, so a CPU-only host searches fewer questions rather than running out of time; the results are merged taking turns, one chunk per question before any second one. Each search logs `learn_suggestion_retrieved` with its duration and chunk count only.
+
+**Stored**: nothing about the student. No question text, suggestion, token subject or conversation is stored or logged; the log line is `learn_suggestion` with `outcome` and the item count. A per-course, per-day counter row (`learn_suggestion_counters`: `produced`, `none_found`, `failed`) is incremented best effort.
+
+### POST /api/v1/learn/suggestions/rating
+
+Thumbs up / down on a suggestion, from the widget. One rating per `rating_ref`; the reference is signed (HMAC, `VEKTRA_LEARN_SUGGESTIONS_SECRET`), bound to the course and valid for 24 hours. Stored as the per-course counters `rated_up` / `rated_down` only.
+
+**Auth**: JWT dashboard token of the same course.
+
+```json
+{"rating_ref": "eyJj...", "rating": "up"}
+```
+
+Returns `204`. A reference that is invalid, expired, for another course or already used, or any rating while the feature is off, is `400 ERR-LEARN-009`. The replay guard is in memory per process: with several API workers a second rating sent to another worker within the day is not refused (best effort; the counters are an indicator, not an audit).
+
 ## Index
 
 ### POST /api/v1/search

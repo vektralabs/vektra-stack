@@ -41,8 +41,10 @@ export const DOWNLOAD_TIMEOUT_MS = 10_000;
  *  ``RENEW_RETRY_MS`` while the token is still valid. */
 export const RENEW_AT_SHARE = 2 / 3;
 export const RENEW_RETRY_MS = 30_000;
-/** Never two scheduled renewals closer than this: near the deadline the server caps the new
- *  token at the same ``exp``, and two thirds of a shrinking remainder would loop. */
+/** Renewals are spaced at least this much while the token's lifetime allows it (a shorter
+ *  token, as with a 60 s TTL, renews at ``RENEW_AT_SHARE`` of what it has left). A renewal
+ *  that does not move ``exp`` later by this much (the server caps it at deadline + grace) is
+ *  the last: no loop near the deadline; a later deadline arms it again. */
 export const RENEW_MIN_MS = 60_000;
 
 /** The ``exp`` of a JWT in milliseconds (the server's clock), or null. Read only to schedule
@@ -305,8 +307,22 @@ export class App {
 
   /** Hold a session token and schedule its renewal (BUG-032): the token lives at most the
    *  session TTL (15 minutes by default), a discussion up to its cap (2 hours). */
-  private setSessionToken(token: string): void {
+  private setSessionToken(token: string, renew = true): void {
     this.token = token;
+    if (renew) this.scheduleRenewal(null);
+    else {
+      clearTimeout(this.renewTimer);
+      this.renewDue = null;
+    }
+  }
+
+  /** The deadline moved (a snapshot, an outage_end): a token whose renewals stopped short of
+   *  the old deadline but that expires before the new one is renewed again. */
+  private rearmRenewal(): void {
+    if (this.renewDue !== null || this.deadline === null) return;
+    if (this.state.name !== "active" && this.state.name !== "outage") return;
+    const exp = tokenExpiryMs(this.token);
+    if (exp === null || exp >= this.deadline) return;
     this.scheduleRenewal(null);
   }
 
@@ -331,8 +347,10 @@ export class App {
     this.renewDue = null;
     const left = this.tokenLeftMs();
     if (left === null) return;
-    const delay = retryMs ?? Math.max(left * RENEW_AT_SHARE, RENEW_MIN_MS);
-    if (left <= 0 || delay >= left) return;
+    if (left <= 0) return;
+    let delay = retryMs ?? Math.max(left * RENEW_AT_SHARE, RENEW_MIN_MS);
+    // a short token, or a retry that would land after the expiry: renew while it is valid
+    if (delay >= left) delay = left * RENEW_AT_SHARE;
     this.renewDue = Date.now() + delay;
     this.renewTimer = setTimeout(() => void this.renewToken(), delay);
   }
@@ -378,8 +396,11 @@ export class App {
     if (r.ok) {
       try {
         const body = (await r.json()) as { token?: unknown };
-        if (typeof body.token === "string" && body.token && this.token === token)
-          return this.setSessionToken(body.token);
+        if (typeof body.token === "string" && body.token && this.token === token) {
+          const was = tokenExpiryMs(token) ?? 0;
+          const now = tokenExpiryMs(body.token) ?? 0;
+          return this.setSessionToken(body.token, now - was >= RENEW_MIN_MS);
+        }
       } catch {
         // an unreadable answer is retried like a lost one
       }
@@ -450,6 +471,7 @@ export class App {
     const at = dbMicros(v.server_now);
     if (at !== null) this.snapshotAt = Math.max(this.snapshotAt ?? at, at);
     this.dispatch({ type: "session_state", state: v.state, closeReason: v.close_reason });
+    this.rearmRenewal();
     const after: string = this.state.name;
     if (v.state === "OUTAGE" && after === "outage")
       this.enterOutageView(v.outage_reason, v.remaining_s, before === "active");
@@ -623,6 +645,7 @@ export class App {
         this.banner.replaceChildren(h("p", { text: M.outageEnd }));
         if (typeof data.deadline_at === "string") this.deadline = Date.parse(data.deadline_at);
         this.dispatch({ type: "outage_end" });
+        this.rearmRenewal();
         this.showRecovery();
         return;
       case "closed":
@@ -634,6 +657,11 @@ export class App {
   }
 
   private tick(): void {
+    // a token that expired with no renewal left (a visible tab never hears of it otherwise)
+    if (this.state.name === "active" || this.state.name === "outage") {
+      const left = this.tokenLeftMs();
+      if (left !== null && left <= 0) this.tokenLapsed();
+    }
     // the time left counts down while ACTIVE only; in OUTAGE the last value stays (frozen)
     if (this.state.name === "active" && this.deadline !== null)
       this.showTime(minutesLeft(this.deadline, Date.now() + this.clockOffset));

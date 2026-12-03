@@ -742,12 +742,15 @@ Handshake: the UI posts `vektra-assess-ready` once it listens; the parent answer
 `vektra-assess-token` or `vektra-assess-unavailable`. The UI holds the token in memory only; a
 reload loses it and the parent mints a new pre-session token for a resume (`GET
 /sessions/{sid}` re-mints the session token). During the discussion the UI renews the session
-token with `POST /sessions/{sid}/token` once two thirds of its lifetime have passed, never
-twice within a minute (a lost renewal is retried every 30 s while the token is valid), so a
-session longer than `VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` keeps sending turns without a reload.
-The schedule uses the server's clock (the `Date` header of Start and of each renewal, then the
-session reads). A tab back in view runs a renewal it slept through; a token that lapsed meanwhile,
-or a renewal refused with 401/404, shows "ricarica la pagina per continuare" (a reload resumes).
+token with `POST /sessions/{sid}/token` once two thirds of its lifetime have passed, at most
+once a minute when the token lives longer than that (a lost renewal is retried every 30 s, or
+sooner when the token would lapse first), so a session longer than
+`VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` keeps sending turns without a reload. A renewal that does not
+move the expiry at least a minute later (near the deadline the server caps it) is the last one,
+until a later deadline (extra time, an outage credit) arms the renewal again. The schedule uses
+the server's clock (the `Date` header of Start and of each renewal, then the session reads). A tab
+back in view runs a renewal it slept through; a token that lapsed, or a renewal refused with
+401/404, shows "ricarica la pagina per continuare" (a reload resumes).
 
 Resume without `sid`: the plugin sends `mode: "resume"` and no `sid`. The UI then reads the
 open session's `session_id` from `GET /state` with the same pre-session token and resumes with

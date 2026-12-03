@@ -178,4 +178,44 @@ describe("BUG-032 session token renewal", () => {
     await vi.advanceTimersByTimeAsync(300_000);
     expect(renewCalls(calls).length).toBeLessThanOrEqual(3);
   });
+
+  it("a 60-second token is renewed too", async () => {
+    // review: a TTL below RENEW_MIN_MS renews at two thirds of its lifetime, not never
+    const { calls, internals } = rig([Response.json({ token: jwt(180, "B") })]);
+    internals.setSessionToken(jwt(60, "A"));
+    await vi.advanceTimersByTimeAsync(41_000);
+    expect(renewCalls(calls)).toHaveLength(1);
+  });
+
+  it("a later deadline renews a token whose renewals had stopped", async () => {
+    // review: capped at the old deadline, the renewals stop; extra time moves the deadline
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const capped = () => `${b64url({ alg: "HS256" })}.${b64url({ exp })}.sig`;
+    const fresh = jwt(900, "C");
+    const { calls, internals } = rig([Response.json({ token: capped() }), Response.json({ token: fresh })]);
+    internals.setSessionToken(capped());
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(renewCalls(calls)).toHaveLength(1); // the capped answer: no further renewal armed
+    (internals as unknown as { applyState: (v: unknown) => void }).applyState({
+      state: "ACTIVE",
+      deadline_at: new Date(Date.now() + 900_000).toISOString(),
+      server_now: null,
+      close_reason: null,
+    });
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(renewCalls(calls)).toHaveLength(2);
+    expect(internals.token).toBe(fresh);
+  });
+
+  it("a visible tab whose token runs out with no renewal left asks for a reload", async () => {
+    // review: a failed renewal with no time for a retry; the page stays in view
+    const { a, calls, internals } = rig([new Response("{}", { status: 503 })]);
+    a.start();
+    internals.setSessionToken(jwt(60, "A"));
+    await vi.advanceTimersByTimeAsync(41_000);
+    expect(renewCalls(calls)).toHaveLength(1);
+    expect(a.status.textContent).not.toBe(M.reloadToContinue);
+    await vi.advanceTimersByTimeAsync(40_000); // past the expiry, next tick
+    expect(a.status.textContent).toBe(M.reloadToContinue);
+  });
 });

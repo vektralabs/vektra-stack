@@ -511,9 +511,10 @@ def test_assess_limiters_are_local_keyed_by_session_or_student() -> None:
             "download",
             "resend",
             "privacy",
+            "renew",
         )
     )
-    assert len({id(v) for v in limiters.values()}) == 8  # no shared instance
+    assert len({id(v) for v in limiters.values()}) == 9  # no shared instance
     sid = str(uuid.uuid4())
     assert limiters["turns"].check(sid, 1)[0] is True
     assert limiters["turns"].check(sid, 1)[0] is False

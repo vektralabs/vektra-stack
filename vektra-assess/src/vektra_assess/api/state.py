@@ -59,6 +59,7 @@ LIMITER_NAMES = (
     "download",
     "resend",
     "privacy",  # plan 12: the privacy export and erasure routes, per key
+    "renew",  # BUG-032: session token renewals, per session
 )
 
 

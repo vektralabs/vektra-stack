@@ -11,11 +11,21 @@ re-minted (and the jti stays unconsumed, the transaction rolls back). Resume doe
 epoch: a second tab of the same owner keeps working and is serialized by the pending-reply rule.
 
 ``server_now`` is the database clock; the client's clock is never read.
+
+``POST /api/v1/assess/sessions/{sid}/token`` (BUG-032): RENEWAL with the session token itself.
+A session token lives at most ``VEKTRA_ASSESS_SESSION_TOKEN_TTL_S`` while a discussion lasts up
+to its cap (120 minutes), so the UI renews it before it expires. Same gate as a read (owner,
+site, activity, epoch, any open state, a fresh enrolment); the new token is bound to the row's
+current epoch and capped at its CURRENT deadline plus grace (in OUTAGE: plus what is left of the
+outage cap, the most the credit can add), so an outage credit or extra time is followed and a
+token never outlives the session. At most ``RENEW_RPM`` renewals a minute per session (429). Nothing is consumed and the epoch is not bumped:
+the old token stays valid until its own expiry. A session past deadline plus grace gets no token.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -30,7 +40,10 @@ from vektra_assess.api.deps import (
     settings_of,
     tokens_of,
 )
-from vektra_assess.api.gate import verify_assess_token_any
+from vektra_assess.api.gate import (
+    verify_assess_token_any,
+    verify_assess_token_session,
+)
 from vektra_assess.api.material import Material, MaterialUnavailable, load_material
 from vektra_assess.api.session_gate import (
     ANY_OPEN,
@@ -41,14 +54,33 @@ from vektra_assess.api.session_gate import (
     enforce_clock,
     gate,
     on_session_closed,
+    session_tx,
 )
 from vektra_assess.api.start import CONSUME_JTI
-from vektra_assess.errors import state_conflict, token_invalid
+from vektra_assess.api.state import limiter_of
+from vektra_assess.errors import rate_limited, state_conflict, token_invalid
 from vektra_assess.provider_alerts import outage_reason
-from vektra_assess.timing import remaining_s
+from vektra_assess.timing import outage_cap_s, remaining_s
 from vektra_assess.tokens import PreClaims, SessionClaims, TokenError
 
 router = APIRouter()
+
+#: renewals per minute per session (BUG-032): the UI renews every few minutes, at most once a
+#: minute near the deadline; a loop is refused with 429 before it reaches the token code
+RENEW_RPM = 6
+
+
+def token_deadline(row: SessionRow) -> datetime | None:
+    """The deadline a session token is capped at. In OUTAGE the stored deadline is the one
+    before the outage: the credit moves it only when the outage ends, by at most what is left
+    of the outage cap C. A token minted during the outage is capped at that upper bound, so it
+    outlives neither the session nor its longest possible credit, and does not die in the
+    middle of an outage the session survives."""
+    if row.deadline_at is None or row.state != "OUTAGE":
+        return row.deadline_at
+    left = max(0, outage_cap_s(row.duration_s) - (row.credited_outage_s or 0))
+    return row.deadline_at + timedelta(seconds=left)
+
 
 _RATINGS = text(
     "SELECT turn_no, rating, reason_turn_no FROM assess_turn_flags WHERE session_id = :s"
@@ -204,7 +236,7 @@ async def get_session(
                         sid=row.id,
                         seq=row.session_no,
                         epoch=row.epoch,
-                        deadline=row.deadline_at,
+                        deadline=token_deadline(row),
                     )
                 except TokenError:
                     raise GateRejected(token_invalid(), "past_deadline") from None
@@ -217,3 +249,41 @@ async def get_session(
         )
         raise fail(rejected.err) from None
     return JSONResponse(content=body, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/sessions/{sid}/token")
+async def renew_session_token(
+    sid: UUID,
+    request: Request,
+    claims: SessionClaims = Depends(verify_assess_token_session),
+) -> JSONResponse:
+    async with session_tx(
+        request,
+        claims,
+        sid,
+        route="renew_session_token",
+        allowed=ANY_OPEN,
+        lock=False,
+        # gate step 6, as resume: a renewal extends the access, so the enrolment must be fresh
+        require_enrolment=True,
+    ) as (_conn, row):
+        # counted once the gate passed: a foreign or stale token never uses up the owner's limit
+        allowed, _headers = limiter_of(request, "renew").check(str(sid), RENEW_RPM)
+        if not allowed:
+            raise fail(rate_limited(60, "renew_rate"))
+        try:
+            minted = tokens_of(request).mint_session(
+                sub=row.student_userid,
+                site=row.site_id,
+                cmid=row.cmid,
+                sid=row.id,
+                seq=row.session_no,
+                epoch=row.epoch,
+                deadline=token_deadline(row),
+            )
+        except TokenError:
+            raise GateRejected(token_invalid(), "past_deadline") from None
+    return JSONResponse(
+        content={"token": minted.token, "expires_at": minted.expires_at.isoformat()},
+        headers={"Cache-Control": "no-store"},
+    )

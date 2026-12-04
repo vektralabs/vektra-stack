@@ -202,9 +202,9 @@ Removals that leave no inline text in the chat (citations, lexicon removals, rep
 
 ---
 
-### BUG-032: a session-bound chat token expires before a long discussion ends
+### BUG-032: ~~a session-bound chat token expires before a long discussion ends~~
 
-**Status**: draft | **Priority**: high | **Created**: 2026-11-19
+**Status**: completed | **Priority**: high | **Created**: 2026-11-19 | **Completed**: 2026-12-03
 **Origin**: F1 demo stack, 2026-11-19. At minute 16 of a 20-minute discussion every `POST /turns` was refused (audit `assess_in_session_gate_rejected`, reason `token`) and the student saw "messaggio non inviato" until the page was reloaded.
 
 **Context**: the session-bound token lives `VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` = 900 s by default (`vektra_assess.config`, `session_token_ttl_s`), but a discussion lasts `cap_minutes` (20 on F1, up to 120). The UI re-mints the token only on resume (page reload, `resume()` in the UI `app.ts`); during an active session nothing renews it, so any session longer than 15 minutes loses its token mid-way.
@@ -215,10 +215,12 @@ Removals that leave no inline text in the chat (citations, lexicon removals, rep
 
 **Mitigation (F1)**: set `VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` above the activity cap plus grace in the stack environment.
 
+**Resolution (2026-12-03, branch `fix/assess-session-token-renewal`)**: the second option. `POST /api/v1/assess/sessions/{sid}/token` renews the token with the token itself: the same gate as a read (owner, site, activity, epoch, any open state, a fresh enrolment), a new token bound to the same session and epoch and capped at the CURRENT deadline plus grace, so an outage credit or extra time is followed (the first option would have kept a token minted before a credit capped at the old deadline). The discussion UI renews at two thirds of the token's lifetime, retries a lost renewal every 30 s while the token is valid, and stops on a refusal. The default TTL stays 900 s: a stolen token still lives at most 15 minutes unless renewed, and an epoch bump revokes it. The F1 workaround can be removed.
+
 **Acceptance criteria**:
-- [ ] A session at the maximum cap can send a turn in its last minute without a reload
-- [ ] A token still never outlives deadline + reply grace
-- [ ] A test fails on the current default: a turn after 15 minutes of a 20-minute session is refused
+- [x] A session at the maximum cap can send a turn in its last minute without a reload (UI test: renewal at 10 minutes, the turn at minute 16 carries the renewed token; the renewal is repeated for each token)
+- [x] A token still never outlives deadline + reply grace (integration tests: short session, extended deadline, past deadline refused)
+- [x] A test fails on the current default: without the renewal the route is 404 and the UI keeps the first token (`test_session_token_renewal.py`, `ui/test/renewal.test.ts`)
 
 **Traceability**: assess session tokens (config `session_token_ttl_s`, `reply_grace_s`), discussion UI resume.
 

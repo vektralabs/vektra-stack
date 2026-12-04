@@ -251,4 +251,48 @@ describe("BUG-032 session token renewal", () => {
     await vi.advanceTimersByTimeAsync(40_000); // past the expiry, next tick
     expect(a.status.textContent).toBe(M.reloadToContinue);
   });
+
+  it("60-second tokens keep renewing before the deadline is known", async () => {
+    // review: during preparation (up to VEKTRA_ASSESS_START_T_S) the UI has no deadline yet
+    const { calls, internals } = rig(Array.from({ length: 20 }, () => () => Response.json({ token: jwt(60, "B") })));
+    internals.setSessionToken(jwt(60, "A"));
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(renewCalls(calls).length).toBeGreaterThanOrEqual(4);
+    expect((tokenExpiryMs(internals.token) ?? 0) - Date.now()).toBeGreaterThan(0);
+  });
+
+  it("in OUTAGE a token past the stored deadline still renews, up to the server's cap", async () => {
+    // review: the stored deadline lacks the outage credit the server grants the token
+    const cap = Math.floor(Date.now() / 1000) + 400; // deadline + what is left of C, + grace
+    const capped = () => `${b64url({ alg: "HS256" })}.${b64url({ exp: cap })}.sig`;
+    const { calls, internals } = rig(Array.from({ length: 20 }, () => () => Response.json({ token: capped() })));
+    internals.state = { name: "outage" };
+    (internals as unknown as { deadline: number }).deadline = Date.now() + 60_000;
+    internals.setSessionToken(jwt(120, "A")); // already past the stored deadline
+    await vi.advanceTimersByTimeAsync(81_000);
+    expect(renewCalls(calls)).toHaveLength(1);
+    expect(tokenExpiryMs(internals.token)).toBe(cap * 1000);
+    await vi.advanceTimersByTimeAsync(400_000); // the cap does not move: no loop
+    expect(renewCalls(calls).length).toBeLessThanOrEqual(2);
+  });
+
+  it("a capped answer that did not move exp still renews when the deadline moved in flight", async () => {
+    // review: no deadline known when sent, the answer's exp equals the old one
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const same = `${b64url({ alg: "HS256" })}.${b64url({ exp })}.sig`;
+    let answer: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((res) => (answer = res));
+    const fresh = jwt(900, "C");
+    const { calls, internals } = rig([pending as unknown as Response, Response.json({ token: fresh })]);
+    internals.setSessionToken(same);
+    await vi.advanceTimersByTimeAsync(201_000);
+    expect(renewCalls(calls)).toHaveLength(1);
+    (internals as unknown as { applyState: (v: unknown) => void }).applyState({
+      state: "ACTIVE", deadline_at: new Date(Date.now() + 900_000).toISOString(), server_now: null, close_reason: null,
+    });
+    answer(Response.json({ token: same }));
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(renewCalls(calls)).toHaveLength(2);
+    expect(internals.token).toBe(fresh);
+  });
 });

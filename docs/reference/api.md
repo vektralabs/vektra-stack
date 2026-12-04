@@ -745,10 +745,12 @@ reload loses it and the parent mints a new pre-session token for a resume (`GET
 token with `POST /sessions/{sid}/token` once two thirds of its lifetime have passed, at most
 once a minute when the token lives longer than that (a lost renewal is retried every 30 s, or
 sooner when the token would lapse first), so a session longer than
-`VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` keeps sending turns without a reload. A token that already reaches
-the session deadline is not renewed (the server caps it at deadline plus grace), until a later
-deadline (extra time, an outage credit, also one that arrives while a renewal is in flight) arms
-the renewal again. The schedule uses
+`VEKTRA_ASSESS_SESSION_TOKEN_TTL_S` keeps sending turns without a reload. Near the deadline the
+server caps every token at deadline plus grace, so outside OUTAGE a token that already reaches
+the session deadline is not renewed, and a renewal that does not move the expiry at all is the
+last one; a later deadline (extra time, an outage credit, also one that arrives while a renewal
+is in flight) arms the renewal again. In OUTAGE the token is renewed past the stored deadline,
+up to the outage cap the server applies. The schedule uses
 the server's clock (the `Date` header of Start and of each renewal, then the session reads). A tab
 back in view runs a renewal it slept through; a token that lapsed, or a renewal refused with
 401/404, shows "ricarica la pagina per continuare" (a reload resumes).

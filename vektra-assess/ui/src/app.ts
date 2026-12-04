@@ -42,10 +42,10 @@ export const DOWNLOAD_TIMEOUT_MS = 10_000;
 export const RENEW_AT_SHARE = 2 / 3;
 export const RENEW_RETRY_MS = 30_000;
 /** Renewals are spaced at least this much while the token's lifetime allows it (a shorter
- *  token, as with a 60 s TTL, renews at ``RENEW_AT_SHARE`` of what it has left). A token that
- *  already reaches the session deadline is not renewed (the server caps it at deadline +
- *  grace, so renewing it again would loop); a later deadline arms the renewal again. Before
- *  the deadline is known, a renewal that does not move ``exp`` this much later is the last. */
+ *  token, as with a 60 s TTL, renews at ``RENEW_AT_SHARE`` of what it has left). Two rules
+ *  keep it from looping near the deadline, where the server caps every token at deadline +
+ *  grace: outside OUTAGE a token that reaches the session deadline is not renewed, and a
+ *  renewal that does not move ``exp`` at all is the last; a later deadline re-arms it. */
 export const RENEW_MIN_MS = 60_000;
 
 /** The ``exp`` of a JWT in milliseconds (the server's clock), or null. Read only to schedule
@@ -349,9 +349,11 @@ export class App {
     const left = this.tokenLeftMs();
     if (left === null) return;
     if (left <= 0) return;
-    // a token that reaches the deadline needs no renewal (a later deadline re-arms it)
+    // a token that reaches the deadline needs no renewal (a later deadline re-arms it); not in
+    // OUTAGE, where the stored deadline lacks the credit the server already grants the token
     const exp = tokenExpiryMs(this.token);
-    if (this.deadline !== null && exp !== null && exp >= this.deadline) return;
+    if (this.state.name !== "outage" && this.deadline !== null && exp !== null && exp >= this.deadline)
+      return;
     let delay = retryMs ?? Math.max(left * RENEW_AT_SHARE, RENEW_MIN_MS);
     // a short token, or a retry that would land after the expiry: renew while it is valid
     if (delay >= left) delay = left * RENEW_AT_SHARE;
@@ -411,11 +413,12 @@ export class App {
       try {
         const body = (await r.json()) as { token?: unknown };
         if (typeof body.token === "string" && body.token && this.token === token) {
-          // with the deadline known, scheduleRenewal stops at it; before, a token that did not
-          // move a minute later (capped by the server) is the last renewal
+          // a renewal that does not move exp at all was capped by the server: the last one,
+          // unless the deadline known by now (it may have moved meanwhile) lies beyond it
           const was = tokenExpiryMs(token) ?? 0;
           const now = tokenExpiryMs(body.token) ?? 0;
-          return this.setSessionToken(body.token, this.deadline !== null || now - was >= RENEW_MIN_MS);
+          const more = now > was || (this.deadline !== null && now < this.deadline);
+          return this.setSessionToken(body.token, more);
         }
       } catch {
         // an unreadable answer is retried like a lost one
@@ -648,6 +651,7 @@ export class App {
         this.stateEvents++;
         const was = this.state.name;
         this.dispatch({ type: "outage_start" });
+        this.rearmRenewal(); // the deadline no longer stops the renewal (see scheduleRenewal)
         // the time left is frozen by the server at this outage's start (after an outage_end of
         // a previous one the deadline alone would count the new outage as time spent); a
         // screen already in OUTAGE gets the text and time, no second announcement

@@ -295,4 +295,23 @@ describe("BUG-032 session token renewal", () => {
     expect(renewCalls(calls)).toHaveLength(2);
     expect(internals.token).toBe(fresh);
   });
+
+  it("an outage that starts while a renewal is in flight keeps the renewal going", async () => {
+    // review: the answer is capped at the pre-outage deadline; the next one gets the credit
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const same = `${b64url({ alg: "HS256" })}.${b64url({ exp })}.sig`;
+    let answer: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((res) => (answer = res));
+    const credited = jwt(900, "C");
+    const { calls, internals } = rig([pending as unknown as Response, Response.json({ token: credited })]);
+    // no deadline read yet: a token capped at deadline + grace answers with the same exp
+    internals.setSessionToken(same);
+    await vi.advanceTimersByTimeAsync(201_000);
+    expect(renewCalls(calls)).toHaveLength(1);
+    internals.state = { name: "outage" }; // outage_start while the request is out
+    answer(Response.json({ token: same }));
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(renewCalls(calls)).toHaveLength(2);
+    expect(internals.token).toBe(credited);
+  });
 });

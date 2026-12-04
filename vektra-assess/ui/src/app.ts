@@ -395,6 +395,7 @@ export class App {
 
   private async renewTokenOnce(): Promise<void> {
     const token = this.token;
+    const sentInOutage = this.state.name === "outage";
     if (!token || !this.sid || this.state.name === "closed" || this.state.name === "unavailable") return;
     let r: Response;
     try {
@@ -417,7 +418,12 @@ export class App {
           // unless the deadline known by now (it may have moved meanwhile) lies beyond it
           const was = tokenExpiryMs(token) ?? 0;
           const now = tokenExpiryMs(body.token) ?? 0;
-          const more = now > was || (this.deadline !== null && now < this.deadline);
+          // an outage that began while it was in flight: the answer lacks the credit, the next
+          // renewal gets it (one sent in OUTAGE already had it: no loop at the cap)
+          const more =
+            now > was ||
+            (this.deadline !== null && now < this.deadline) ||
+            (this.state.name === "outage" && !sentInOutage);
           return this.setSessionToken(body.token, more);
         }
       } catch {

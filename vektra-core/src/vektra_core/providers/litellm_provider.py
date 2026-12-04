@@ -7,6 +7,7 @@ Implements LLMProvider Protocol (vektra_shared.protocols).
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
@@ -31,19 +32,32 @@ log = structlog.get_logger(__name__)
 
 # BUG-030: an OpenAI model newer than the pinned litellm is forwarded as-is, so litellm does not
 # rewrite the parameters a reasoning model refuses (it does so by model name, e.g. for gpt-5-*).
-# OpenAI then rejects the call with one of these exact messages. Each maps to one adaptation,
-# learned per model on the first refusal and applied to every later call: the request is resent
-# once per adaptation, never on any other error, and nothing changes for a model that accepts
-# the parameters (vLLM, Anthropic, Ollama, the OpenAI models litellm knows).
-_ADAPTATIONS: tuple[tuple[str, str], ...] = (
-    ("Unsupported parameter: 'max_tokens'", "max_completion_tokens"),
-    ("Unsupported value: 'temperature'", "default_temperature"),
+# OpenAI then rejects the call with one of these refusals. Each maps to one adaptation, learned
+# per model on the first refusal and applied to every later call: the request is resent once per
+# adaptation, never on any other error (a temperature out of range, a max_tokens refusal without
+# the replacement hint), and nothing changes for a model that accepts the parameters (vLLM,
+# Anthropic, Ollama, the OpenAI models litellm knows).
+_ADAPTATIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"Unsupported parameter: 'max_tokens' is not supported with this model\. "
+            r"Use 'max_completion_tokens' instead\."
+        ),
+        "max_completion_tokens",
+    ),
+    (
+        re.compile(
+            r"Unsupported value: 'temperature' does not support \S+ with this model\. "
+            r"Only the default \(1\) value is supported\."
+        ),
+        "default_temperature",
+    ),
 )
 
 
 def _adaptation_for(error: str) -> str | None:
-    for marker, adaptation in _ADAPTATIONS:
-        if marker in error:
+    for refusal, adaptation in _ADAPTATIONS:
+        if refusal.search(error):
             return adaptation
     return None
 
@@ -82,11 +96,14 @@ class LitellmProvider:
         model = call["model"]
         learned = self._adaptations.setdefault(model, set())
         while True:
+            # what this attempt sends: a call in flight when another call learns an adaptation
+            # did not use it, so its own refusal still earns the one retry
+            attempt = set(learned)
             try:
-                return await litellm.acompletion(**_adapt(call, learned))
+                return await litellm.acompletion(**_adapt(call, attempt))
             except BadRequestError as exc:
                 adaptation = _adaptation_for(str(exc))
-                if adaptation is None or adaptation in learned:
+                if adaptation is None or adaptation in attempt:
                     raise
                 learned.add(adaptation)
                 log.info("llm_params_adapted", model=model, adaptation=adaptation)

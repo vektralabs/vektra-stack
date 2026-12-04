@@ -307,3 +307,72 @@ async def test_a_refusal_after_the_adaptation_is_raised_not_looped():
                 max_tokens=10,
             )
     assert mock.await_count == 2
+
+
+async def test_a_temperature_range_error_is_not_taken_for_a_default_only_refusal():
+    """Review: only the default-only refusal drops temperature; a range error is raised as is."""
+    import litellm
+    import pytest
+
+    provider = LitellmProvider(_make_config(VEKTRA_LLM_PROVIDER="openai/gpt-6-luna"))
+    mock = AsyncMock(
+        side_effect=_bad_request(
+            "OpenAIException - Unsupported value: 'temperature' must be between 0 and 2."
+        )
+    )
+    with patch("vektra_core.providers.litellm_provider.litellm.acompletion", new=mock):
+        with pytest.raises(litellm.BadRequestError):
+            await provider.complete(
+                [Message(role="user", content="Hi")],
+                model="openai/gpt-6-luna",
+                temperature=5,
+            )
+    mock.assert_awaited_once()
+    assert provider._adaptations["openai/gpt-6-luna"] == set()
+
+
+async def test_a_max_tokens_refusal_without_the_replacement_hint_is_raised():
+    import litellm
+    import pytest
+
+    provider = LitellmProvider(_make_config(VEKTRA_LLM_PROVIDER="openai/gpt-6-luna"))
+    mock = AsyncMock(
+        side_effect=_bad_request(
+            "OpenAIException - Unsupported parameter: 'max_tokens'."
+        )
+    )
+    with patch("vektra_core.providers.litellm_provider.litellm.acompletion", new=mock):
+        with pytest.raises(litellm.BadRequestError):
+            await provider.complete(
+                [Message(role="user", content="Hi")],
+                model="openai/gpt-6-luna",
+                max_tokens=9,
+            )
+    mock.assert_awaited_once()
+
+
+async def test_calls_in_flight_when_the_first_refusal_lands_still_adapt():
+    """Review: two calls send max_tokens before either refusal returns; both must recover."""
+    import asyncio
+
+    provider = LitellmProvider(_make_config(VEKTRA_LLM_PROVIDER="openai/gpt-6-luna"))
+    both_sent = asyncio.Event()
+    sent = 0
+
+    async def fake(**kwargs):
+        nonlocal sent
+        if "max_tokens" in kwargs:
+            sent += 1
+            if sent == 2:
+                both_sent.set()
+            await both_sent.wait()
+            raise _bad_request(_MAX_TOKENS_REFUSED)
+        return _mock_completion_response("ok")
+
+    messages = [Message(role="user", content="Hi")]
+    with patch("vektra_core.providers.litellm_provider.litellm.acompletion", new=fake):
+        a, b = await asyncio.gather(
+            provider.complete(messages, model="openai/gpt-6-luna", max_tokens=10),
+            provider.complete(messages, model="openai/gpt-6-luna", max_tokens=10),
+        )
+    assert a.content == b.content == "ok"

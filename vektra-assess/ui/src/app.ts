@@ -122,6 +122,7 @@ export class App {
   private pendingDownload: string | null = null;
   private downloadTimer: ReturnType<typeof setTimeout> | undefined; // the pending request's
   private bannerTimer: ReturnType<typeof setTimeout> | undefined; // hides the recovery text
+  private outages = 0; // times the screen entered OUTAGE (BUG-032: which outage a renewal saw)
   private stateEvents = 0; // outage_start / outage_end received: a read older than one loses
   private replyPending = false; // the server owes a reply to the last student turn
   private readsIssued = 0; // GET /sessions/{sid} reads started, in order
@@ -206,6 +207,7 @@ export class App {
   private dispatch(a: Action): void {
     const before = this.state;
     this.state = reduce(this.state, a);
+    if (this.state.name === "outage" && before.name !== "outage") this.outages++;
     if (this.state !== before) this.render(before);
   }
 
@@ -395,7 +397,7 @@ export class App {
 
   private async renewTokenOnce(): Promise<void> {
     const token = this.token;
-    const sentInOutage = this.state.name === "outage";
+    const sentDuring = this.outages; // the outage (count) current when the request goes out
     if (!token || !this.sid || this.state.name === "closed" || this.state.name === "unavailable") return;
     let r: Response;
     try {
@@ -418,12 +420,12 @@ export class App {
           // unless the deadline known by now (it may have moved meanwhile) lies beyond it
           const was = tokenExpiryMs(token) ?? 0;
           const now = tokenExpiryMs(body.token) ?? 0;
-          // an outage that began while it was in flight: the answer lacks the credit, the next
-          // renewal gets it (one sent in OUTAGE already had it: no loop at the cap)
+          // an outage that began while it was in flight: the answer lacks its credit, the next
+          // renewal gets it (one sent in this same outage already had it: no loop at the cap)
           const more =
             now > was ||
             (this.deadline !== null && now < this.deadline) ||
-            (this.state.name === "outage" && !sentInOutage);
+            (this.state.name === "outage" && this.outages !== sentDuring);
           return this.setSessionToken(body.token, more);
         }
       } catch {

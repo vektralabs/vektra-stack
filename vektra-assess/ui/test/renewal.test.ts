@@ -308,7 +308,29 @@ describe("BUG-032 session token renewal", () => {
     internals.setSessionToken(same);
     await vi.advanceTimersByTimeAsync(201_000);
     expect(renewCalls(calls)).toHaveLength(1);
-    internals.state = { name: "outage" }; // outage_start while the request is out
+    (internals as unknown as { dispatch: (a: unknown) => void }).dispatch({ type: "outage_start" });
+    expect(internals.state.name).toBe("outage"); // outage_start while the request is out
+    answer(Response.json({ token: same }));
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(renewCalls(calls)).toHaveLength(2);
+    expect(internals.token).toBe(credited);
+  });
+
+  it("a renewal sent in one outage and answered in the next keeps going", async () => {
+    // review: compare the outage the request saw with the current one, not "was it in OUTAGE"
+    const exp = Math.floor(Date.now() / 1000) + 300;
+    const same = `${b64url({ alg: "HS256" })}.${b64url({ exp })}.sig`;
+    let answer: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((res) => (answer = res));
+    const credited = jwt(900, "C");
+    const { calls, internals } = rig([pending as unknown as Response, Response.json({ token: credited })]);
+    const d = (internals as unknown as { dispatch: (a: unknown) => void }).dispatch.bind(internals);
+    d({ type: "outage_start" });
+    internals.setSessionToken(same);
+    await vi.advanceTimersByTimeAsync(201_000); // sent during the first outage
+    expect(renewCalls(calls)).toHaveLength(1);
+    d({ type: "outage_end" });
+    d({ type: "outage_start" }); // a second outage before the answer
     answer(Response.json({ token: same }));
     await vi.advanceTimersByTimeAsync(80_000);
     expect(renewCalls(calls)).toHaveLength(2);

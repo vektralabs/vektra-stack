@@ -42,9 +42,10 @@ export const DOWNLOAD_TIMEOUT_MS = 10_000;
 export const RENEW_AT_SHARE = 2 / 3;
 export const RENEW_RETRY_MS = 30_000;
 /** Renewals are spaced at least this much while the token's lifetime allows it (a shorter
- *  token, as with a 60 s TTL, renews at ``RENEW_AT_SHARE`` of what it has left). A renewal
- *  that does not move ``exp`` later by this much (the server caps it at deadline + grace) is
- *  the last: no loop near the deadline; a later deadline arms it again. */
+ *  token, as with a 60 s TTL, renews at ``RENEW_AT_SHARE`` of what it has left). A token that
+ *  already reaches the session deadline is not renewed (the server caps it at deadline +
+ *  grace, so renewing it again would loop); a later deadline arms the renewal again. Before
+ *  the deadline is known, a renewal that does not move ``exp`` this much later is the last. */
 export const RENEW_MIN_MS = 60_000;
 
 /** The ``exp`` of a JWT in milliseconds (the server's clock), or null. Read only to schedule
@@ -111,6 +112,7 @@ export class App {
   private state: UiState = INITIAL;
   private token: string | null = null; // the session (or pre-session) token, memory only
   private renewTimer: ReturnType<typeof setTimeout> | undefined; // BUG-032: next renewal
+  private renewing = false; // a renewal request is in flight
   private renewDue: number | null = null; // when it should fire (local clock), see onVisible
   private sid: string | null = null;
   private closedAt: Date | null = null;
@@ -316,13 +318,12 @@ export class App {
     }
   }
 
-  /** The deadline moved (a snapshot, an outage_end): a token whose renewals stopped short of
-   *  the old deadline but that expires before the new one is renewed again. */
+  /** The deadline moved (a snapshot, an outage_end): a token whose renewals stopped at the
+   *  old deadline but that expires before the new one is renewed again. A renewal in flight
+   *  is left alone: its answer is scheduled against the deadline current by then. */
   private rearmRenewal(): void {
-    if (this.renewDue !== null || this.deadline === null) return;
+    if (this.renewDue !== null || this.renewing || this.deadline === null) return;
     if (this.state.name !== "active" && this.state.name !== "outage") return;
-    const exp = tokenExpiryMs(this.token);
-    if (exp === null || exp >= this.deadline) return;
     this.scheduleRenewal(null);
   }
 
@@ -348,6 +349,9 @@ export class App {
     const left = this.tokenLeftMs();
     if (left === null) return;
     if (left <= 0) return;
+    // a token that reaches the deadline needs no renewal (a later deadline re-arms it)
+    const exp = tokenExpiryMs(this.token);
+    if (this.deadline !== null && exp !== null && exp >= this.deadline) return;
     let delay = retryMs ?? Math.max(left * RENEW_AT_SHARE, RENEW_MIN_MS);
     // a short token, or a retry that would land after the expiry: renew while it is valid
     if (delay >= left) delay = left * RENEW_AT_SHARE;
@@ -378,6 +382,16 @@ export class App {
   /** ``POST /sessions/{sid}/token`` with the token itself. A refusal stops the renewals: a
    *  closed, revoked or expired session is reported by the routes the discussion uses. */
   private async renewToken(): Promise<void> {
+    if (this.renewing) return;
+    this.renewing = true;
+    try {
+      await this.renewTokenOnce();
+    } finally {
+      this.renewing = false;
+    }
+  }
+
+  private async renewTokenOnce(): Promise<void> {
     const token = this.token;
     if (!token || !this.sid || this.state.name === "closed" || this.state.name === "unavailable") return;
     let r: Response;
@@ -397,9 +411,11 @@ export class App {
       try {
         const body = (await r.json()) as { token?: unknown };
         if (typeof body.token === "string" && body.token && this.token === token) {
+          // with the deadline known, scheduleRenewal stops at it; before, a token that did not
+          // move a minute later (capped by the server) is the last renewal
           const was = tokenExpiryMs(token) ?? 0;
           const now = tokenExpiryMs(body.token) ?? 0;
-          return this.setSessionToken(body.token, now - was >= RENEW_MIN_MS);
+          return this.setSessionToken(body.token, this.deadline !== null || now - was >= RENEW_MIN_MS);
         }
       } catch {
         // an unreadable answer is retried like a lost one

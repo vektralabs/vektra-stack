@@ -16,7 +16,7 @@ const jwt = (expInS: number, tag: string) =>
 const dated = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { Date: new Date(serverNow()).toUTCString() } });
 
-type Reply = Response | Error;
+type Reply = Response | Error | (() => Response);
 
 function rig(renewals: Reply[], start?: () => Response) {
   const calls: string[] = [];
@@ -32,6 +32,7 @@ function rig(renewals: Reply[], start?: () => Response) {
       if (url.endsWith("/token")) {
         const next = renewals.shift();
         if (next instanceof Error) throw next;
+        if (typeof next === "function") return next(); // minted when asked, as the server does
         return next ?? new Response("{}", { status: 500 });
       }
       if (url.endsWith("/turns")) return Response.json({ turn_no: 3 }, { status: 202 });
@@ -179,12 +180,44 @@ describe("BUG-032 session token renewal", () => {
     expect(renewCalls(calls).length).toBeLessThanOrEqual(3);
   });
 
-  it("a 60-second token is renewed too", async () => {
-    // review: a TTL below RENEW_MIN_MS renews at two thirds of its lifetime, not never
-    const { calls, internals } = rig([Response.json({ token: jwt(180, "B") })]);
+  it("60-second tokens keep renewing until the deadline", async () => {
+    // review: a TTL below RENEW_MIN_MS renews at two thirds of its lifetime, every time
+    const { calls, internals } = rig(Array.from({ length: 20 }, () => () => Response.json({ token: jwt(60, "B") })));
+    (internals as unknown as { deadline: number }).deadline = Date.now() + 600_000;
     internals.setSessionToken(jwt(60, "A"));
-    await vi.advanceTimersByTimeAsync(41_000);
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(renewCalls(calls).length).toBeGreaterThanOrEqual(4);
+    expect((tokenExpiryMs(internals.token) ?? 0) - Date.now()).toBeGreaterThan(0);
+  });
+
+  it("with the deadline known, a token capped at it is the last renewal", async () => {
+    const deadline = Date.now() + 240_000;
+    const capped = () => `${b64url({ alg: "HS256" })}.${b64url({ exp: Math.floor(deadline / 1000) + 60 })}.sig`;
+    const { calls, internals } = rig(Array.from({ length: 20 }, () => Response.json({ token: capped() })));
+    (internals as unknown as { deadline: number }).deadline = deadline;
+    internals.setSessionToken(jwt(200, "A"));
+    await vi.advanceTimersByTimeAsync(300_000);
     expect(renewCalls(calls)).toHaveLength(1);
+  });
+
+  it("a deadline moved while a renewal is in flight is followed once it answers", async () => {
+    // review: the capped answer to a renewal sent before the extension is renewed again
+    const old = Date.now() + 400_000; // the 330 s token ends before it: renewed at 220 s
+    const capped = `${b64url({ alg: "HS256" })}.${b64url({ exp: Math.floor(old / 1000) + 60 })}.sig`;
+    let answer: (r: Response) => void = () => {};
+    const pending = new Promise<Response>((res) => (answer = res));
+    const fresh = jwt(900, "C");
+    const { calls, internals } = rig([pending as unknown as Response, Response.json({ token: fresh })]);
+    const i = internals as unknown as { deadline: number; applyState: (v: unknown) => void };
+    i.deadline = old;
+    internals.setSessionToken(jwt(330, "A"));
+    await vi.advanceTimersByTimeAsync(221_000); // the renewal is sent, not answered
+    expect(renewCalls(calls)).toHaveLength(1);
+    i.applyState({ state: "ACTIVE", deadline_at: new Date(Date.now() + 900_000).toISOString(), server_now: null, close_reason: null });
+    answer(Response.json({ token: capped }));
+    await vi.advanceTimersByTimeAsync(170_000); // capped at 460 s: renewed at two thirds of it
+    expect(renewCalls(calls)).toHaveLength(2);
+    expect(internals.token).toBe(fresh);
   });
 
   it("a later deadline renews a token whose renewals had stopped", async () => {

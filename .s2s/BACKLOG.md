@@ -250,7 +250,7 @@ To be decided in design; (a) + (c) is the natural pair. Update the n8n README on
 
 ### BUG-030: the LLM provider sends `max_tokens` to OpenAI models that only accept `max_completion_tokens`
 
-**Status**: draft | **Priority**: medium | **Created**: 2026-11-09
+**Status**: in-review | **Priority**: medium | **Created**: 2026-11-09 | **Updated**: 2026-12-04
 **Origin**: the local assess end-to-end stack. The discussion model `openai/gpt-6-luna` (the test model chosen for OQ-026) answered a direct call made with `max_completion_tokens`, and rejected every call made with `max_tokens`: `BadRequestError: Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.`
 
 **Context**: `vektra-core/src/vektra_core/providers/litellm_provider.py` always passes `max_tokens` to `litellm.acompletion`, both the plain and the streaming path. `litellm.drop_params = True` does not help: it drops parameters litellm *knows* a provider does not support, and the pinned litellm has no model entry for `gpt-6-luna`, so it forwards `max_tokens` unchanged. For OpenAI models litellm does know (`openai/gpt-5-mini`, measured the same day with the same key) it rewrites the parameter itself, which is why the RAG and the stack work today. So every discussion turn, and the Start pre-flight, would fail on a model newer than the pinned litellm. The local stack runs `openai/gpt-5-mini` meanwhile.
@@ -259,10 +259,12 @@ To be decided in design; (a) + (c) is the natural pair. Update the n8n README on
 - upgrade litellm, if a newer release maps the model;
 - or have the provider send `max_completion_tokens` for OpenAI models that require it (a setting, or retry once on this exact error), without changing what other providers receive.
 
+**Fix (2026-12-04)**: measured again on the pinned litellm 1.91.2: `gpt-6-luna` also refuses any `temperature` other than the default, not only `max_tokens`. The provider now learns, per model, from these two exact OpenAI refusals: it resends the call once with `max_completion_tokens`, or without `temperature`, and applies the adaptation to every later call. Any other error is raised unchanged, with no retry. Measured from the local stack with the real key: plain, streaming and health-check calls to `openai/gpt-6-luna` succeed. A litellm upgrade (1.112.1 on PyPI) was not taken: too wide a change before the local test.
+
 **Acceptance criteria**:
 - [ ] A discussion turn and a RAG query succeed on `openai/gpt-6-luna` (or the then-current OpenAI test model) through the real provider, streaming and non-streaming
-- [ ] Non-OpenAI providers (vLLM, Anthropic, Ollama) still receive `max_tokens` exactly as today
-- [ ] A test fails on the current code: a fake OpenAI endpoint that rejects `max_tokens` makes the provider call fail
+- [x] Non-OpenAI providers (vLLM, Anthropic, Ollama) still receive `max_tokens` exactly as today
+- [x] A test fails on the current code: a fake OpenAI endpoint that rejects `max_tokens` makes the provider call fail
 
 **Traceability**: OQ-026 (test model), plan assess-llm-runner, ADR-0008 (litellm).
 

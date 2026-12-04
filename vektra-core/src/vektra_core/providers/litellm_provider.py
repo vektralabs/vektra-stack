@@ -7,12 +7,14 @@ Implements LLMProvider Protocol (vektra_shared.protocols).
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 import litellm
 import structlog
+from litellm.exceptions import BadRequestError
 
 from vektra_shared.config import LLMConfig
 from vektra_shared.types import (
@@ -27,6 +29,48 @@ litellm.suppress_debug_info = True
 litellm.drop_params = True  # silently ignore unsupported params per provider
 
 log = structlog.get_logger(__name__)
+
+# BUG-030: an OpenAI model newer than the pinned litellm is forwarded as-is, so litellm does not
+# rewrite the parameters a reasoning model refuses (it does so by model name, e.g. for gpt-5-*).
+# OpenAI then rejects the call with one of these refusals. Each maps to one adaptation, learned
+# per model on the first refusal and applied to every later call: the request is resent once per
+# adaptation, never on any other error (a temperature out of range, a max_tokens refusal without
+# the replacement hint), and nothing changes for a model that accepts the parameters (vLLM,
+# Anthropic, Ollama, the OpenAI models litellm knows).
+_ADAPTATIONS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"Unsupported parameter: 'max_tokens' is not supported with this model\. "
+            r"Use 'max_completion_tokens' instead\."
+        ),
+        "max_completion_tokens",
+    ),
+    (
+        re.compile(
+            r"Unsupported value: 'temperature' does not support \S+ with this model\. "
+            r"Only the default \(1\) value is supported\."
+        ),
+        "default_temperature",
+    ),
+)
+
+
+def _adaptation_for(error: str) -> str | None:
+    for refusal, adaptation in _ADAPTATIONS:
+        if refusal.search(error):
+            return adaptation
+    return None
+
+
+def _adapt(call: dict[str, Any], adaptations: set[str]) -> dict[str, Any]:
+    call = dict(call)
+    if "max_completion_tokens" in adaptations and "max_tokens" in call:
+        limit = call.pop("max_tokens")
+        if limit is not None:
+            call["max_completion_tokens"] = limit
+    if "default_temperature" in adaptations:
+        call.pop("temperature", None)
+    return call
 
 
 class LitellmProvider:
@@ -44,6 +88,25 @@ class LitellmProvider:
             self._base_kwargs["api_base"] = config.api_base
         if config.extra_body:
             self._base_kwargs["extra_body"] = config.extra_body
+        # model -> adaptations learned from the provider's refusals (BUG-030)
+        self._adaptations: dict[str, set[str]] = {}
+
+    async def _acompletion(self, **call: Any) -> Any:
+        """``litellm.acompletion`` with the BUG-030 parameter adaptations for ``call["model"]``."""
+        model = call["model"]
+        learned = self._adaptations.setdefault(model, set())
+        while True:
+            # what this attempt sends: a call in flight when another call learns an adaptation
+            # did not use it, so its own refusal still earns the one retry
+            attempt = set(learned)
+            try:
+                return await litellm.acompletion(**_adapt(call, attempt))
+            except BadRequestError as exc:
+                adaptation = _adaptation_for(str(exc))
+                if adaptation is None or adaptation in attempt:
+                    raise
+                learned.add(adaptation)
+                log.info("llm_params_adapted", model=model, adaptation=adaptation)
 
     @property
     def model_name(self) -> str:
@@ -58,7 +121,7 @@ class LitellmProvider:
         **kwargs: Any,
     ) -> CompletionResponse:
         """Non-streaming LLM completion."""
-        response = await litellm.acompletion(
+        response = await self._acompletion(
             model=model,
             messages=[{"role": m.role, "content": m.content} for m in messages],
             temperature=temperature,
@@ -95,7 +158,7 @@ class LitellmProvider:
         max_tokens: int | None,
         **kwargs: Any,
     ) -> AsyncGenerator[CompletionChunk, None]:
-        response = await litellm.acompletion(
+        response = await self._acompletion(
             model=model,
             messages=[{"role": m.role, "content": m.content} for m in messages],
             temperature=temperature,
@@ -123,7 +186,7 @@ class LitellmProvider:
         start = time.monotonic()
         try:
             await asyncio.wait_for(
-                litellm.acompletion(
+                self._acompletion(
                     model=self._config.provider,
                     messages=[{"role": "user", "content": "ping"}],
                     max_tokens=5,

@@ -2262,11 +2262,16 @@ The full NFR-022 suite runs per provider and model before enabling it for discus
 
 On the reference configuration the lightbulb appears within 15 s (P95) of the widget opening. A
 student gets at most one suggestion per course per LMS session: the adapter keeps it in that
-session (REQ-106) and does not ask again. Suggestion requests never delay a tutor query.
+session (REQ-106) and does not ask again. An answer without a suggestion (nothing to suggest, or
+a temporary failure) is kept for 10 minutes only, then the next widget opening asks again, so a
+short outage does not switch the lightbulb off for the whole session (amended 2026-12-04 with the
+product owner; block_vektra 0.7.1). Suggestion requests never delay a tutor query.
 
 - **Acceptance Criteria**:
   - [ ] P95 time to lightbulb <= 15 s in the load test
-  - [ ] Reopening the widget in the same session makes no new request
+  - [ ] Reopening the widget in the same session after a suggestion makes no new request
+  - [ ] After an answer without a suggestion, reopening within 10 minutes makes no new request;
+    after 10 minutes it makes one
   - [ ] Tutor query latency with suggestions ON stays within NFR-001
 
 

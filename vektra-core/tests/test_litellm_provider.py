@@ -328,6 +328,8 @@ async def test_a_temperature_range_error_is_not_taken_for_a_default_only_refusal
                 temperature=5,
             )
     mock.assert_awaited_once()
+    sent = mock.await_args.kwargs
+    assert sent["temperature"] == 5 and "max_completion_tokens" not in sent
     assert provider._adaptations["openai/gpt-6-luna"] == set()
 
 
@@ -349,6 +351,9 @@ async def test_a_max_tokens_refusal_without_the_replacement_hint_is_raised():
                 max_tokens=9,
             )
     mock.assert_awaited_once()
+    sent = mock.await_args.kwargs
+    assert sent["max_tokens"] == 9 and "max_completion_tokens" not in sent
+    assert provider._adaptations["openai/gpt-6-luna"] == set()
 
 
 async def test_calls_in_flight_when_the_first_refusal_lands_still_adapt():

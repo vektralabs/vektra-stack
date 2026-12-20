@@ -30,8 +30,8 @@ is chunking-independent and survives reingestion.
 
 - `costituzione-full-clean.md`: full text of the Italian Constitution converted
   from Wikisource (`https://it.wikisource.org/api/rest_v1/page/html/Costituzione_della_Repubblica_italiana`,
-  CC BY-SA), metadata header stripped. Kept outside the repo at
-  `/mnt/ai/datasets/vektra-eval/` on the dev machine.
+  CC BY-SA), metadata header stripped. Kept outside the repo, in the dev
+  machine's datasets directory.
 - `udhr-en-ohchr.pdf`: official OHCHR English UDHR
   (`https://www.ohchr.org/sites/default/files/UDHR/Documents/UDHR_Translations/eng.pdf`).
 - Do NOT use the senato.it combined PDF (`costituzione.pdf`, 506 pages): its print

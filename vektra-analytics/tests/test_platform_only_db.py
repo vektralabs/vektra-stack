@@ -36,7 +36,7 @@ def platform_db() -> Iterator[str]:
         pytest.skip(f"Docker not available: {exc}")
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as c:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as c:
         url = c.get_connection_url().replace("psycopg2", "asyncpg")
         res = subprocess.run(
             ["uv", "run", "alembic", "upgrade", "platform@head"],

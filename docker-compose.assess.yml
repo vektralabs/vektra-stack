@@ -66,7 +66,7 @@ services:
   # One-shot: sets LOGIN and the passwords of the two assess roles. Holds only the
   # two role passwords (and the superuser password it already needs to connect).
   vektra-assess-db-init:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.7-pg16
     profiles: [assess]
     environment:
       PGHOST: postgres

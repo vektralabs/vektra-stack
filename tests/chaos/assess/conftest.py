@@ -74,7 +74,7 @@ def _migrated_pg(fixed_port: int | None) -> Iterator[Pg]:
         pytest.skip(f"Docker not available: {exc}")
     from testcontainers.postgres import PostgresContainer
 
-    container = PostgresContainer("pgvector/pgvector:pg16")
+    container = PostgresContainer("pgvector/pgvector:0.8.7-pg16")
     if fixed_port is not None:
         # a restarted container must come back on the same host port: the worker's DSN is fixed
         container = container.with_bind_ports(5432, fixed_port)

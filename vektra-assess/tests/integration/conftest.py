@@ -144,7 +144,7 @@ def _container(fixed_port: int | None) -> Iterator[Pg]:
         pytest.skip(f"Docker not available: {exc}")
     from testcontainers.postgres import PostgresContainer
 
-    container = PostgresContainer("pgvector/pgvector:pg16")
+    container = PostgresContainer("pgvector/pgvector:0.8.7-pg16")
     if fixed_port is not None:
         container = container.with_bind_ports(5432, fixed_port)
     with container as c:

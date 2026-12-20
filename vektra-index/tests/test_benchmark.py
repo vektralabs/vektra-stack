@@ -57,7 +57,7 @@ def _random_vector() -> list[float]:
 def bench_db_url():
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as postgres:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as postgres:
         async_url = (
             postgres.get_connection_url()
             .replace("postgresql://", "postgresql+asyncpg://")

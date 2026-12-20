@@ -44,7 +44,7 @@ def pg():
         pytest.skip(f"Docker not available: {exc}")
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as c:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as c:
         sync_url = c.get_connection_url()
         async_url = sync_url.replace("postgresql+psycopg2://", "postgresql+asyncpg://")
         res = _alembic(async_url, "upgrade", "heads")

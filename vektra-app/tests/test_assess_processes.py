@@ -336,7 +336,7 @@ async def test_worker_checks_against_postgres(
     from sqlalchemy.ext.asyncio import create_async_engine
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as c:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as c:
         admin = c.get_connection_url().replace(
             "postgresql+psycopg2://", "postgresql+asyncpg://"
         )

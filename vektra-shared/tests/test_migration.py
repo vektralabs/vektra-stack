@@ -53,7 +53,7 @@ def postgres_url():
     """Spin up a PostgreSQL container and return the asyncpg connection URL."""
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as postgres:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as postgres:
         url = postgres.get_connection_url()
         # Convert to asyncpg URL
         async_url = url.replace("postgresql://", "postgresql+asyncpg://").replace(

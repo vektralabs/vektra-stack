@@ -248,6 +248,24 @@ To be decided in design; (a) + (c) is the natural pair. Update the n8n README on
 
 ---
 
+### DEBT-045: move to pgvector 1.0 on purpose, not through a floating image tag
+
+**Status**: planned | **Priority**: medium | **Created**: 2026-12-20
+**Origin**: CI of PR #237 (2026-12-20). The image tag `pgvector/pgvector:pg16` moved to pgvector **1.0.0** on 2026-12-08. From then on `test_schema_branch.py::test_c_the_squash_equals_the_old_chain` failed on every PR: the privileges golden lists the extension's functions, and 1.0.0 adds `vector_dims(sparsevec)`, so three `+ function <role> vector_dims(sparsevec)` lines appeared. The image is now pinned to `0.8.7-pg16`, the version the goldens were taken on (last green develop run 2026-12-04).
+
+**Problem**: 1.0.0 is a major release that also changes defaults (iterative HNSW index scans on by default, IVFFlat default probes `sqrt(lists)`), so with the pgvector provider it can change retrieval results, and an operator recreating the stack from the floating tag would have taken it without a decision.
+
+**Proposed approach**: read the 1.0 upgrade notes, measure retrieval on the eval set with the pgvector provider on both versions, then bump the pin in one place-by-place change (compose files, `deploy/postgres/init.sql`, every `PostgresContainer(...)` in the tests) and regenerate the assess goldens with `REGEN`.
+
+**Acceptance criteria**:
+- [ ] Retrieval on the pgvector provider measured on 0.8.7 and 1.0.x, differences explained or accepted
+- [ ] Pin moved everywhere at once; goldens regenerated; integration suite green
+- [ ] CHANGELOG says what operators must do with an existing volume (`ALTER EXTENSION vector UPDATE`)
+
+**Traceability**: ADR-0004 (compose stack), ADR-0026 (pgvector provider).
+
+---
+
 ### BUG-030: the LLM provider sends `max_tokens` to OpenAI models that only accept `max_completion_tokens`
 
 **Status**: in-review | **Priority**: medium | **Created**: 2026-11-09 | **Updated**: 2026-12-04

@@ -91,7 +91,7 @@ def db_url():
     """Start a PostgreSQL+pgvector container and apply migrations."""
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as postgres:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as postgres:
         raw_url = postgres.get_connection_url()
         async_url = raw_url.replace("postgresql://", "postgresql+asyncpg://").replace(
             "psycopg2", "asyncpg"

@@ -1,6 +1,6 @@
 """Integration smoke tests for the full Vektra application (ARCH-057, NFR-004).
 
-Requires Docker (pgvector/pgvector:pg16 container). Skipped when Docker is
+Requires Docker (pgvector/pgvector:0.8.7-pg16 container). Skipped when Docker is
 not available. These tests verify the real 8-step startup validation sequence
 and the health endpoint contract.
 """
@@ -51,7 +51,7 @@ def db_url():
     """Start a pgvector container and run Alembic migrations."""
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg16") as postgres:
+    with PostgresContainer("pgvector/pgvector:0.8.7-pg16") as postgres:
         raw_url = postgres.get_connection_url()
         from sqlalchemy.engine import make_url
 

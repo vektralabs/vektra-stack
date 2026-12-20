@@ -14,7 +14,8 @@ services:
   # PostgreSQL with pgvector extension (pre-compiled in image)
   # --------------------------------------------------------------------------
   postgres:
-    image: pgvector/pgvector:pg16
+    # pinned on purpose: moving to pgvector 1.0 is DEBT-045, not a tag refresh
+    image: pgvector/pgvector:0.8.7-pg16
     # No statement or parameter text in the server log (ARCH-078): the assess tables
     # carry ciphertext, but a logged INSERT would carry its bind parameters, and
     # ALTER ROLE ... PASSWORD would carry the password.

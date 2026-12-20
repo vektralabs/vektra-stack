@@ -417,10 +417,10 @@ Each criterion is checked against the guard's data file. A status line or a gree
     # 0. read-only, before
     docker exec vektra-f1-postgres-1 psql -U vektra -d vektra -Atc "SELECT version_num FROM alembic_version; SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'assess\_%'"
     # 1. stop the F1 stack (volumes kept), then drop its database volume
-    /private/tmp/claude-501/-Users-scalzo-my-Unical-2025-DEH-ALMA-vektralabs-vektra-stack/75a21cc1-8da1-4d11-a7aa-b674ff0e9e4c/scratchpad/f1/dc.sh down
+    <scratchpad>/f1/dc.sh down
     docker volume rm vektra-f1_vektra_pgdata
     # 2. with the 2a-3 tree checked out in the main checkout (the stack builds from it): rebuild and start
-    /private/tmp/claude-501/-Users-scalzo-my-Unical-2025-DEH-ALMA-vektralabs-vektra-stack/75a21cc1-8da1-4d11-a7aa-b674ff0e9e4c/scratchpad/f1/dc.sh up -d --build
+    <scratchpad>/f1/dc.sh up -d --build
     # 3. verify: expect "a0001", then 37, 3, 17 (and query_traces.pipeline from platform 0009)
     docker exec vektra-f1-postgres-1 psql -U vektra -d vektra -Atc "SELECT version_num FROM alembic_version; SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'assess\_%'; SELECT count(*) FROM pg_roles WHERE rolname LIKE 'vektra\_assess\_%'; SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND (proname LIKE 'assess\_%' OR proname='get_session_material')"
     ```

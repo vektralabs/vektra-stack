@@ -348,4 +348,4 @@ the bundle and a manual smoke in the Moodle dev stack.
   hardcoded pgvector — reindex-into-Qdrant silently no-ops. Dev stack
   restored to reference config (MiniLM + rescue); eval-tei namespace and
   vektra-tei collection (105 points, 1024-dim) left in place for follow-ups;
-  bge-reranker TEI cache kept at /mnt/scratch/tei-rerank-cache.
+  bge-reranker TEI cache kept in the dev machine's scratch area.

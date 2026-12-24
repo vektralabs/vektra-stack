@@ -253,15 +253,15 @@ To be decided in design; (a) + (c) is the natural pair. Update the n8n README on
 **Status**: planned | **Priority**: medium | **Created**: 2026-12-20
 **Origin**: CI of PR #237 (2026-12-20). The image tag `pgvector/pgvector:pg16` moved to pgvector **1.0.0** on 2026-12-08. From then on `test_schema_branch.py::test_c_the_squash_equals_the_old_chain` failed on every PR that ran the integration suite (the first was #237): the privileges golden lists the extension's functions, and 1.0.0 adds `vector_dims(sparsevec)`, so three `+ function <role> vector_dims(sparsevec)` lines appeared. The image is now pinned to `0.8.7-pg16`, the version the goldens were taken on (last green develop run 2026-12-04).
 
-**Problem**: 1.0.0 is a major release that also changes defaults (iterative HNSW index scans on by default, IVFFlat default probes `sqrt(lists)`), so with the pgvector provider it can change retrieval results, and an operator recreating the stack from the floating tag would have taken it without a decision. The base OS moves too: `0.8.7-pg16` is the `-bookworm` image (Debian 12), while `pg16` and `1.0.0-pg16` are the `-trixie` one (Debian 13, same digests on Docker Hub). A new glibc changes the collation version Postgres recorded for the database, and text indexes built under the old one can be out of order.
+**Problem**: 1.0.0 is a major release that also changes defaults (iterative HNSW index scans on by default, IVFFlat default probes `sqrt(lists)`), so with the pgvector provider it can change retrieval results, and an operator recreating the stack from the floating tag would have taken it without a decision. The base OS moves too: `0.8.7-pg16` is the `-bookworm` image (Debian 12), while `pg16` and `1.0.0-pg16` are the `-trixie` one (Debian 13, same digests on Docker Hub). Postgres records the glibc collation version when a database is created and warns when the OS provides a different one; text indexes built under one glibc can be out of order under another.
 
 **Proposed approach**: read the 1.0 upgrade notes, measure retrieval on the eval set with the pgvector provider on both versions, then move the pin everywhere in one change (compose files, `deploy/postgres/init.sql`, every `PostgresContainer(...)` in the tests) and regenerate the assess goldens with `VEKTRA_REGEN_SCHEMA_GOLDEN=1`. That regeneration is an exception to the rule in `test_schema_branch.py` (regenerate only for a new assess revision), so the PR says so, and its golden diff is exactly the three `vector_dims(sparsevec)` lines, one per role.
 
 **Acceptance criteria**:
 - [ ] Retrieval on the pgvector provider measured on 0.8.7 and 1.0.x, differences explained or accepted
-- [ ] Pin moved everywhere at once; golden diff limited to the three `vector_dims(sparsevec)` lines; integration suite green
-- [ ] Base OS decided: `1.0.x-pg16-bookworm` (no glibc change), or trixie with the collation step for existing volumes
-- [ ] CHANGELOG says what operators must do with an existing volume (`ALTER EXTENSION vector UPDATE`, plus `REINDEX DATABASE` and `ALTER DATABASE ... REFRESH COLLATION VERSION` if the OS changes)
+- [ ] Pin moved everywhere at once; golden diff limited to the three `vector_dims(sparsevec)` lines; the regen rule in the `test_schema_branch.py` docstring names this exception; integration suite green
+- [ ] Base OS decided, knowing existing volumes come in two kinds: created on bookworm (most) and created on trixie (kept on `1.0.0-pg16` by the CHANGELOG note of the pin). Whichever OS is picked, one kind crosses a glibc change
+- [ ] CHANGELOG says what operators must do with an existing volume: `ALTER EXTENSION vector UPDATE`, and where `datcollversion` differs from `pg_database_collation_actual_version(oid)`, `REINDEX DATABASE` then `ALTER DATABASE ... REFRESH COLLATION VERSION`
 
 **Traceability**: ADR-0004 (compose stack), ADR-0026 (pgvector provider).
 

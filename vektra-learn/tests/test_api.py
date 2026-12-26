@@ -845,6 +845,83 @@ class TestShowSourcesPropagation:
         assert "show_sources" not in payload
 
 
+class TestLearnStreamEvents:
+    """Which pipeline events the learn stream carries, and what it stores."""
+
+    @staticmethod
+    async def _run(*, store_traces: bool):
+        """Stream one full answer; return (events, trace, analytics, session)."""
+        import json as _json
+        from dataclasses import asdict
+
+        from vektra_learn.api import _learn_sse_generator
+        from vektra_shared.types import ChunkRef, QueryChunk, QueryTrace, StepTrace
+
+        trace = QueryTrace(
+            response_id=uuid4(),
+            steps=[StepTrace(name="build_prompt", duration_ms=1, metadata={"k": "v"})],
+            total_duration_ms=5,
+            chunks_retrieved=[ChunkRef(chunk_id="chunk-1", score=0.9)],
+            llm_model="test-model",
+            prompt_version="abc12345",
+            created_at=datetime.now(UTC),
+        )
+        trace_data = _json.loads(_json.dumps(asdict(trace), default=str))
+
+        async def _stream():
+            yield QueryChunk(type="token", data="hello")
+            yield QueryChunk(type="sources", data=[{"chunk_id": "chunk-0"}])
+            yield QueryChunk(type="error", data="LLM unavailable")
+            yield QueryChunk(type="trace", data=trace_data)
+            yield QueryChunk(type="done")
+
+        request = MagicMock()
+        request.is_disconnected = AsyncMock(return_value=False)
+        analytics = AsyncMock()
+        session = AsyncMock()
+        session_factory = MagicMock()
+        session_factory.return_value.__aenter__ = AsyncMock(return_value=session)
+        session_factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        raw = [
+            ev
+            async for ev in _learn_sse_generator(
+                _stream(),
+                request,
+                "conv-1",
+                analytics_service=analytics,
+                db_session_factory=session_factory,
+                namespace="CS101",
+                store_traces=store_traces,
+            )
+        ]
+        assert raw[-1] == "data: [DONE]\n\n"
+        events = [_json.loads(ev.removeprefix("data: ")) for ev in raw[:-1]]
+        return events, trace, analytics, session
+
+    @pytest.mark.parametrize("store_traces", [False, True])
+    async def test_stream_carries_the_widget_events(self, store_traces):
+        """The events are the ones the widget handles, in pipeline order."""
+        events, _, _, _ = await self._run(store_traces=store_traces)
+
+        assert [ev["type"] for ev in events] == ["token", "sources", "error", "done"]
+
+    async def test_trace_is_stored_when_enabled(self):
+        """Analytics receives the pipeline's trace for the course namespace."""
+        _, trace, analytics, session = await self._run(store_traces=True)
+
+        analytics.store_trace.assert_awaited_once()
+        call = analytics.store_trace.await_args
+        assert call.args == (session, trace)
+        assert call.kwargs == {"namespace": "CS101"}
+        session.commit.assert_awaited_once()
+
+    async def test_trace_is_not_stored_when_disabled(self):
+        _, _, analytics, _ = await self._run(store_traces=False)
+
+        analytics.store_trace.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # BUG-026: top_k bounds (ge=1, le=100) on POST /api/v1/learn/query
 # ---------------------------------------------------------------------------

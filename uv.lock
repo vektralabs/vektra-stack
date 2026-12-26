@@ -5272,7 +5272,7 @@ wheels = [
 
 [[package]]
 name = "vektra-admin"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-admin" }
 dependencies = [
     { name = "argon2-cffi", marker = "python_full_version < '3.13'" },
@@ -5321,7 +5321,7 @@ dev = [
 
 [[package]]
 name = "vektra-analytics"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-analytics" }
 dependencies = [
     { name = "fastapi", marker = "python_full_version < '3.13'" },
@@ -5356,7 +5356,7 @@ dev = [
 
 [[package]]
 name = "vektra-app"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-app" }
 dependencies = [
     { name = "alembic", marker = "python_full_version < '3.13'" },
@@ -5409,7 +5409,7 @@ dev = [
 
 [[package]]
 name = "vektra-assess"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-assess" }
 dependencies = [
     { name = "aiosmtplib", marker = "python_full_version < '3.13'" },
@@ -5468,7 +5468,7 @@ dev = [
 
 [[package]]
 name = "vektra-core"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-core" }
 dependencies = [
     { name = "fastapi", marker = "python_full_version < '3.13'" },
@@ -5513,7 +5513,7 @@ dev = [
 
 [[package]]
 name = "vektra-index"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-index" }
 dependencies = [
     { name = "asyncpg", marker = "python_full_version < '3.13'" },
@@ -5570,7 +5570,7 @@ dev = [
 
 [[package]]
 name = "vektra-ingest"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-ingest" }
 dependencies = [
     { name = "arq", marker = "python_full_version < '3.13'" },
@@ -5635,7 +5635,7 @@ dev = [
 
 [[package]]
 name = "vektra-learn"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-learn" }
 dependencies = [
     { name = "fastapi", marker = "python_full_version < '3.13'" },
@@ -5672,7 +5672,7 @@ dev = [
 
 [[package]]
 name = "vektra-shared"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "vektra-shared" }
 dependencies = [
     { name = "asyncpg", marker = "python_full_version < '3.13'" },
@@ -5719,7 +5719,7 @@ dev = [
 
 [[package]]
 name = "vektra-testkit"
-version = "0.8.0"
+version = "0.8.1"
 source = { editable = "testkit" }
 dependencies = [
     { name = "structlog", marker = "python_full_version < '3.13'" },

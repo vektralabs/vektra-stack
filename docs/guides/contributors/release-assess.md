@@ -5,7 +5,7 @@ The general release procedure (changelog, version bump, signed tag, GitHub Relea
 the assessment discussion feature must check on top of it. It is a checklist, not a record:
 cutting the release, and choosing its version, is the maintainer's decision.
 
-State at the time of writing: on `develop` every workspace package is `0.8.0`, and `v0.8.0`
+State at the time of writing: on `develop` every workspace package is `0.8.1`; `v0.8.0` and `v0.8.1`
 shipped from `main` without the assess feature (`vektra-assess` is not on `main`). The maintainer's plan is that the
 assess work ships in the next minor, `0.9.0`. Nothing in this repository has been bumped for it.
 

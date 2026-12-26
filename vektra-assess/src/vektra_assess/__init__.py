@@ -8,7 +8,7 @@ the log allowlist by the composition roots that configure logging (``vektra_app.
 ``vektra_app.assess_worker`` call ``register_strict_logger_prefix(LOGGER_PREFIX)``).
 """
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 #: the logger namespace of the vertical, registered as strict by the composition roots
 LOGGER_PREFIX = "vektra_assess"

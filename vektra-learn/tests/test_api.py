@@ -845,6 +845,83 @@ class TestShowSourcesPropagation:
         assert "show_sources" not in payload
 
 
+class TestLearnStreamEvents:
+    """Which pipeline events the learn stream carries, and what it stores."""
+
+    @staticmethod
+    async def _run(*, store_traces: bool):
+        """Stream one full answer; return (events, trace, analytics, session)."""
+        import json as _json
+        from dataclasses import asdict
+
+        from vektra_learn.api import _learn_sse_generator
+        from vektra_shared.types import ChunkRef, QueryChunk, QueryTrace, StepTrace
+
+        trace = QueryTrace(
+            response_id=uuid4(),
+            steps=[StepTrace(name="build_prompt", duration_ms=1, metadata={"k": "v"})],
+            total_duration_ms=5,
+            chunks_retrieved=[ChunkRef(chunk_id="chunk-1", score=0.9)],
+            llm_model="test-model",
+            prompt_version="abc12345",
+            created_at=datetime.now(UTC),
+        )
+        trace_data = _json.loads(_json.dumps(asdict(trace), default=str))
+
+        async def _stream():
+            yield QueryChunk(type="token", data="hello")
+            yield QueryChunk(type="sources", data=[{"chunk_id": "chunk-0"}])
+            yield QueryChunk(type="error", data="LLM unavailable")
+            yield QueryChunk(type="trace", data=trace_data)
+            yield QueryChunk(type="done")
+
+        request = MagicMock()
+        request.is_disconnected = AsyncMock(return_value=False)
+        analytics = AsyncMock()
+        session = AsyncMock()
+        session_factory = MagicMock()
+        session_factory.return_value.__aenter__ = AsyncMock(return_value=session)
+        session_factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        raw = [
+            ev
+            async for ev in _learn_sse_generator(
+                _stream(),
+                request,
+                "conv-1",
+                analytics_service=analytics,
+                db_session_factory=session_factory,
+                namespace="CS101",
+                store_traces=store_traces,
+            )
+        ]
+        assert raw[-1] == "data: [DONE]\n\n"
+        events = [_json.loads(ev.removeprefix("data: ")) for ev in raw[:-1]]
+        return events, trace, analytics, session
+
+    @pytest.mark.parametrize("store_traces", [False, True])
+    async def test_stream_carries_the_widget_events(self, store_traces):
+        """The events are the ones the widget handles, in pipeline order."""
+        events, _, _, _ = await self._run(store_traces=store_traces)
+
+        assert [ev["type"] for ev in events] == ["token", "sources", "error", "done"]
+
+    async def test_trace_is_stored_when_enabled(self):
+        """Analytics receives the pipeline's trace for the course namespace."""
+        _, trace, analytics, session = await self._run(store_traces=True)
+
+        analytics.store_trace.assert_awaited_once()
+        call = analytics.store_trace.await_args
+        assert call.args == (session, trace)
+        assert call.kwargs == {"namespace": "CS101"}
+        session.commit.assert_awaited_once()
+
+    async def test_trace_is_not_stored_when_disabled(self):
+        _, _, analytics, _ = await self._run(store_traces=False)
+
+        analytics.store_trace.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # BUG-026: top_k bounds (ge=1, le=100) on POST /api/v1/learn/query
 # ---------------------------------------------------------------------------
@@ -1005,7 +1082,8 @@ class TestConversationOwnership:
         assert exc.value.detail["error"]["code"] == "ERR-LEARN-003"
 
     async def test_list_returns_only_the_callers_conversations(self):
-        from vektra_learn.api import list_my_conversations
+        from vektra_learn.api import _LEARN_SENTINEL_KEY_ID, list_my_conversations
+        from vektra_shared.audit import log_event
 
         now = datetime.now(UTC)
         conv_store = MagicMock()
@@ -1019,19 +1097,55 @@ class TestConversationOwnership:
                     "created_at": now,
                     "updated_at": now,
                 }
+                for _ in range(2)
             ]
         )
         request = self._make_request(conv_store)
 
+        bg = MagicMock()
+
         resp = await list_my_conversations(
-            request, 20, {"sub": "student-a", "course_id": "CS101"}
+            request, bg, 20, {"sub": "student-a", "course_id": "CS101"}
         )
 
-        assert len(resp.conversations) == 1
+        assert len(resp.conversations) == 2
         assert resp.namespace == "CS101"
         conv_store.list_conversations.assert_awaited_once_with(
             namespace_id="CS101", owner_subject="student-a", limit=20
         )
+        # Audit log scheduled for the read (NFR-007)
+        bg.add_task.assert_called_once()
+        assert bg.add_task.call_args.args == (log_event,)
+        call_kwargs = bg.add_task.call_args.kwargs
+        assert call_kwargs["key_id"] == _LEARN_SENTINEL_KEY_ID
+        assert call_kwargs["request_id"] == request.state.request_id
+        assert call_kwargs["action"] == "learn_conversations_listed"
+        assert call_kwargs["endpoint"] == "/api/v1/learn/conversations"
+        assert call_kwargs["method"] == "GET"
+        assert call_kwargs["status_code"] == 200
+        assert call_kwargs["log_metadata"] == {
+            "namespace": "CS101",
+            "conversation_count": 2,
+            "student_id": "student-a",
+            "course_id": "CS101",
+        }
+
+    async def test_list_without_subject_is_refused(self):
+        """No subject, no list: nothing is read and no audit row is scheduled."""
+        from vektra_learn.api import list_my_conversations
+
+        conv_store = MagicMock()
+        conv_store.list_conversations = AsyncMock()
+        bg = MagicMock()
+
+        with pytest.raises(HTTPException) as exc:
+            await list_my_conversations(
+                self._make_request(conv_store), bg, 20, {"course_id": "CS101"}
+            )
+
+        assert exc.value.detail["error"]["code"] == "ERR-LEARN-003"
+        conv_store.list_conversations.assert_not_awaited()
+        bg.add_task.assert_not_called()
 
     async def test_delete_is_scoped_to_the_caller(self):
         from vektra_learn.api import delete_my_conversation

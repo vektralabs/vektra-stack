@@ -17,6 +17,12 @@ Convention (Keep a Changelog 1.1.0):
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-26
+
+### Changed
+
+- **learn**: the `POST /api/v1/learn/query` stream carries the `token`, `sources`, `error` and `done` events, the ones the widget handles; new audit action `learn_conversations_listed` for `GET /api/v1/learn/conversations`.
+
 ## [0.8.0] - 2026-11-08
 
 ### Added

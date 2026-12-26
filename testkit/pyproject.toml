@@ -4,7 +4,7 @@
 # vektra-shared/tests/test_image_content_boundary.py checks both.
 [project]
 name = "vektra-testkit"
-version = "0.8.0"
+version = "0.8.1"
 description = "Test doubles and the LMS provider conformance kit for Vektra (dev only)"
 requires-python = ">=3.12"
 # pytest is deliberately not declared: every dev group that installs the kit already brings it,

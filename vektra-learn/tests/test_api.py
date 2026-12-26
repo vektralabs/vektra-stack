@@ -1082,7 +1082,8 @@ class TestConversationOwnership:
         assert exc.value.detail["error"]["code"] == "ERR-LEARN-003"
 
     async def test_list_returns_only_the_callers_conversations(self):
-        from vektra_learn.api import list_my_conversations
+        from vektra_learn.api import _LEARN_SENTINEL_KEY_ID, list_my_conversations
+        from vektra_shared.audit import log_event
 
         now = datetime.now(UTC)
         conv_store = MagicMock()
@@ -1096,19 +1097,55 @@ class TestConversationOwnership:
                     "created_at": now,
                     "updated_at": now,
                 }
+                for _ in range(2)
             ]
         )
         request = self._make_request(conv_store)
 
+        bg = MagicMock()
+
         resp = await list_my_conversations(
-            request, 20, {"sub": "student-a", "course_id": "CS101"}
+            request, bg, 20, {"sub": "student-a", "course_id": "CS101"}
         )
 
-        assert len(resp.conversations) == 1
+        assert len(resp.conversations) == 2
         assert resp.namespace == "CS101"
         conv_store.list_conversations.assert_awaited_once_with(
             namespace_id="CS101", owner_subject="student-a", limit=20
         )
+        # Audit log scheduled for the read (NFR-007)
+        bg.add_task.assert_called_once()
+        assert bg.add_task.call_args.args == (log_event,)
+        call_kwargs = bg.add_task.call_args.kwargs
+        assert call_kwargs["key_id"] == _LEARN_SENTINEL_KEY_ID
+        assert call_kwargs["request_id"] == request.state.request_id
+        assert call_kwargs["action"] == "learn_conversations_listed"
+        assert call_kwargs["endpoint"] == "/api/v1/learn/conversations"
+        assert call_kwargs["method"] == "GET"
+        assert call_kwargs["status_code"] == 200
+        assert call_kwargs["log_metadata"] == {
+            "namespace": "CS101",
+            "conversation_count": 2,
+            "student_id": "student-a",
+            "course_id": "CS101",
+        }
+
+    async def test_list_without_subject_is_refused(self):
+        """No subject, no list: nothing is read and no audit row is scheduled."""
+        from vektra_learn.api import list_my_conversations
+
+        conv_store = MagicMock()
+        conv_store.list_conversations = AsyncMock()
+        bg = MagicMock()
+
+        with pytest.raises(HTTPException) as exc:
+            await list_my_conversations(
+                self._make_request(conv_store), bg, 20, {"course_id": "CS101"}
+            )
+
+        assert exc.value.detail["error"]["code"] == "ERR-LEARN-003"
+        conv_store.list_conversations.assert_not_awaited()
+        bg.add_task.assert_not_called()
 
     async def test_delete_is_scoped_to_the_caller(self):
         from vektra_learn.api import delete_my_conversation

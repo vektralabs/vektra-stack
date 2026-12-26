@@ -855,6 +855,8 @@ Query parameters: `limit` (default 20, 1-100). Soft-deleted conversations are ne
 
 This is what lets the widget restore history on a device that has never seen the conversation id: ownership lives on the server, not in the browser. Requires a persistent conversation store — with the in-memory store (no `VEKTRA_CONVERSATION_KEY`) the endpoint returns `500 ERR-LEARN-001` rather than an empty list, because "no history" and "history is not being stored" are different answers.
 
+**Audit (NFR-007)**: writes a `learn_conversations_listed` row carrying `namespace`, `conversation_count`, `student_id` and `course_id`.
+
 ### DELETE /api/v1/learn/conversations/{conversation_id}
 
 Let a student erase one of their own conversations (REQ-057). Soft delete: the row keeps its retention trail, its turns stop being readable through the API, and it is no longer offered for resumption.

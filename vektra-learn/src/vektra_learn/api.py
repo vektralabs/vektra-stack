@@ -671,6 +671,7 @@ class ConversationListResponse(BaseModel):
 @router.get("/conversations", response_model=ConversationListResponse)
 async def list_my_conversations(
     request: Request,
+    background_tasks: BackgroundTasks,
     limit: int = Query(20, ge=1, le=100),
     token_payload: dict[str, Any] = Depends(_validate_dashboard_token),
 ) -> ConversationListResponse:
@@ -699,6 +700,22 @@ async def list_my_conversations(
 
     rows = await conv_store.list_conversations(
         namespace_id=namespace, owner_subject=subject, limit=limit
+    )
+
+    background_tasks.add_task(
+        _audit_log_event,
+        key_id=_LEARN_SENTINEL_KEY_ID,
+        endpoint="/api/v1/learn/conversations",
+        method="GET",
+        status_code=200,
+        request_id=_resolve_request_id(request),
+        action="learn_conversations_listed",
+        log_metadata={
+            "namespace": namespace,
+            "conversation_count": len(rows),
+            "student_id": subject,
+            "course_id": token_payload.get("course_id"),
+        },
     )
     return ConversationListResponse(
         namespace=namespace,

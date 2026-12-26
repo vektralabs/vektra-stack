@@ -1489,7 +1489,7 @@ curl -s -N \
   http://localhost:8000/api/v1/learn/query
 ```
 
-The `sources` SSE event payload carries the same `show_sources` flag alongside the sources list.
+The stream carries `token`, `sources`, `error` and `done` events, then `[DONE]`. The `sources` SSE event payload carries the same `show_sources` flag alongside the sources list.
 
 ### GET /api/v1/learn/conversations/{conversation_id}/turns
 

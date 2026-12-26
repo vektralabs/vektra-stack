@@ -136,19 +136,15 @@ async def _learn_sse_generator(
             if chunk.type == "token":
                 payload = json.dumps({"type": "token", "data": chunk.data})
                 yield f"data: {payload}\n\n"
-            elif chunk.type in ("sources", "error", "trace"):
+            elif chunk.type in ("sources", "error"):
                 event: dict[str, Any] = {"type": chunk.type, "data": chunk.data}
                 if chunk.type == "sources":
                     event["show_sources"] = show_sources
                 payload = json.dumps(event)
                 yield f"data: {payload}\n\n"
+            elif chunk.type == "trace":
                 # Persist trace (best-effort, BUG-013)
-                if (
-                    chunk.type == "trace"
-                    and store_traces
-                    and analytics_service
-                    and db_session_factory
-                ):
+                if store_traces and analytics_service and db_session_factory:
                     try:
                         trace_obj = trace_from_dict(chunk.data)
                         async with db_session_factory() as sess:

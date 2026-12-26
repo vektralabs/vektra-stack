@@ -1489,7 +1489,7 @@ curl -s -N \
   http://localhost:8000/api/v1/learn/query
 ```
 
-The `sources` SSE event payload carries the same `show_sources` flag alongside the sources list.
+The stream carries `token`, `sources`, `error` and `done` events, then `[DONE]`. The `sources` SSE event payload carries the same `show_sources` flag alongside the sources list.
 
 ### GET /api/v1/learn/conversations/{conversation_id}/turns
 
@@ -1560,6 +1560,8 @@ curl -s \
 Query parameters: `limit` (default 20, 1-100). Soft-deleted conversations are never listed.
 
 This is what lets the widget restore history on a device that has never seen the conversation id: ownership lives on the server, not in the browser. Requires a persistent conversation store — with the in-memory store (no `VEKTRA_CONVERSATION_KEY`) the endpoint returns `500 ERR-LEARN-001` rather than an empty list, because "no history" and "history is not being stored" are different answers.
+
+**Audit (NFR-007)**: writes a `learn_conversations_listed` row carrying `namespace`, `conversation_count`, `student_id` and `course_id`.
 
 ### DELETE /api/v1/learn/conversations/{conversation_id}
 

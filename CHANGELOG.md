@@ -25,6 +25,7 @@ Convention (Keep a Changelog 1.1.0):
 
 ### Changed
 
+- **learn**: the `POST /api/v1/learn/query` stream carries the `token`, `sources`, `error` and `done` events, the ones the widget handles; new audit action `learn_conversations_listed` for `GET /api/v1/learn/conversations`.
 - **platform** (operators, CI): the PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg16` in both compose files and every test container (was the floating `pg16` tag, which moved to pgvector 1.0.0 on 2026-12-08 and broke the assess privileges golden). Moving to 1.0 is DEBT-045. **Before recreating an existing stack**, check the running container, passing every command below the same `-f` options or `COMPOSE_FILE` the deployment uses (the date alone says nothing: what matters is whether the host pulled the moved tag):
   - `docker compose exec postgres psql -U vektra -d vektra -Atc "SELECT extversion FROM pg_extension WHERE extname='vector'"`. `1.0.0`: the volume was created on the 1.0 image. Keep that image until DEBT-045: put `image: pgvector/pgvector:1.0.0-pg16` under `services.postgres` in a compose file the deployment loads (with `-f` options or `COMPOSE_FILE`, `docker-compose.override.yml` is read only if named), and confirm with `docker compose config --images`.
   - `0.8.x`: then `docker compose exec postgres cat /etc/debian_version`:
